@@ -1,0 +1,32 @@
+{
+  "name": "steam-study-helper",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && concurrently -k -n web,api -c yellow,cyan \"vite\" \"wrangler pages dev --port 8788 --ip 127.0.0.1\"",
+    "start": "vite build && wrangler pages dev --port 8788 --ip 127.0.0.1",
+    "build": "vite build",
+    "db:init": "wrangler d1 migrations apply steam-db --local && wrangler d1 execute steam-db --local --file seed/seed.sql",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.functions.json --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "@fontsource/noto-serif-sc": "^5.1.0",
+    "katex": "^0.16.11",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@types/katex": "^0.16.7",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "wrangler": "^4.0.0"
+  }
+}

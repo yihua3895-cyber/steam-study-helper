@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env*
+*.log
+
+# 本机配置和临时工作区
+.claude/
+
+# 原卷可能含学生信息，默认不进仓库
+test.docx
