@@ -2,6 +2,13 @@ import type { Env } from './lib';
 
 export const JOB_STATUSES = ['pending', 'processing', 'done', 'failed'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
+export const JOB_KINDS = ['explain', 'ocr'] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
+
+export function parseJobKind(value: unknown): JobKind | null {
+  if (value === undefined || value === null || value === '') return 'explain';
+  return (JOB_KINDS as readonly unknown[]).includes(value) ? (value as JobKind) : null;
+}
 
 export interface AiJob {
   id: number;
@@ -47,13 +54,13 @@ export function jobView(job: AiJob): JobView {
   };
 }
 
-export async function latestJob(env: Env, userId: number, mistakeId: number): Promise<AiJob | null> {
+export async function latestJob(env: Env, userId: number, mistakeId: number, kind: JobKind): Promise<AiJob | null> {
   return (
     (await env.DB.prepare(
-      `SELECT ${JOB_FIELDS} FROM ai_jobs WHERE user_id = ? AND mistake_id = ? AND kind = 'explain'
+      `SELECT ${JOB_FIELDS} FROM ai_jobs WHERE user_id = ? AND mistake_id = ? AND kind = ?
        ORDER BY id DESC LIMIT 1`,
     )
-      .bind(userId, mistakeId)
+      .bind(userId, mistakeId, kind)
       .first<AiJob>()) ?? null
   );
 }
@@ -67,24 +74,33 @@ export async function findOwnJob(env: Env, userId: number, jobId: number): Promi
   );
 }
 
-export async function createExplainJob(
+/** worker 处理中的任务；用于限制 worker 只能读取当前任务的数据。 */
+export async function findProcessingJob(env: Env, jobId: number): Promise<AiJob | null> {
+  if (!Number.isInteger(jobId) || jobId <= 0) return null;
+  return (
+    (await env.DB.prepare(`SELECT ${JOB_FIELDS} FROM ai_jobs WHERE id = ? AND status = 'processing'`)
+      .bind(jobId)
+      .first<AiJob>()) ?? null
+  );
+}
+
+export async function createJob(
   env: Env,
   userId: number,
   mistakeId: number,
+  kind: JobKind,
 ): Promise<{ job: AiJob; created: boolean } | null> {
   const active = await env.DB.prepare(
     `SELECT ${JOB_FIELDS} FROM ai_jobs
-     WHERE user_id = ? AND mistake_id = ? AND kind = 'explain' AND status IN ('pending', 'processing')
+     WHERE user_id = ? AND mistake_id = ? AND kind = ? AND status IN ('pending', 'processing')
      ORDER BY id DESC LIMIT 1`,
   )
-    .bind(userId, mistakeId)
+    .bind(userId, mistakeId, kind)
     .first<AiJob>();
   if (active) return { job: active, created: false };
 
-  const inserted = await env.DB.prepare(
-    `INSERT INTO ai_jobs (user_id, mistake_id, kind, status) VALUES (?, ?, 'explain', 'pending')`,
-  )
-    .bind(userId, mistakeId)
+  const inserted = await env.DB.prepare(`INSERT INTO ai_jobs (user_id, mistake_id, kind, status) VALUES (?, ?, ?, 'pending')`)
+    .bind(userId, mistakeId, kind)
     .run();
   const job = await findOwnJob(env, userId, Number(inserted.meta.last_row_id));
   return job ? { job, created: true } : null;

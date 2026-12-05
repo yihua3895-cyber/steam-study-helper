@@ -1,4 +1,4 @@
-import { error, json, readJson, requireUser, STATUSES, type Handler } from '../../../server/lib';
+import { json, readJson, requireUser, STATUSES, type Handler } from '../../../server/lib';
 import { findOwnMistake, loadMistakes, parseMistake, setKnowledgePoints, type MistakeRow } from '../../../server/mistakes';
 
 export const onRequestGet: Handler = async ({ request, env, data }) => {
@@ -35,7 +35,6 @@ export const onRequestGet: Handler = async ({ request, env, data }) => {
 export const onRequestPost: Handler = async ({ request, env, data }) => {
   const user = requireUser(data);
   const parsed = parseMistake((await readJson<Record<string, unknown>>(request)) ?? {});
-  if (typeof parsed === 'string') return error(parsed);
   const res = await env.DB.prepare(
     `INSERT INTO mistakes (user_id, source, stem, my_answer, correct_answer, error_causes, error_note, correction, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

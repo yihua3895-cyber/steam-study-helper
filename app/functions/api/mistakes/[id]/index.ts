@@ -26,7 +26,6 @@ export const onRequestPut: Handler = async ({ request, env, data, params }) => {
   }
 
   const parsed = parseMistake(body);
-  if (typeof parsed === 'string') return error(parsed);
   await env.DB.prepare(
     `UPDATE mistakes SET source=?, stem=?, my_answer=?, correct_answer=?, error_causes=?, error_note=?, correction=?, status=?,
      updated_at=datetime('now') WHERE id = ? AND user_id = ?`,

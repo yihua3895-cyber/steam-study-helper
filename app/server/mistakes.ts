@@ -26,7 +26,8 @@ export interface MistakeRow {
   updated_at: string;
 }
 
-export function parseMistake(b: Record<string, unknown>): MistakeInput | string {
+/** 题目内容允许先留空：只拍照保存后，可以再用自动识别补全。 */
+export function parseMistake(b: Record<string, unknown>): MistakeInput {
   const status = (STATUSES as readonly string[]).includes(b.status as string) ? (b.status as MistakeInput['status']) : 'todo';
   const causes = Array.isArray(b.error_causes)
     ? [...new Set(b.error_causes.filter((c): c is string => (ERROR_CAUSES as readonly string[]).includes(c as string)))]
@@ -34,7 +35,7 @@ export function parseMistake(b: Record<string, unknown>): MistakeInput | string 
   const kpIds = Array.isArray(b.kp_ids)
     ? [...new Set(b.kp_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20)
     : [];
-  const m: MistakeInput = {
+  return {
     source: str(b.source, 120).trim(),
     stem: str(b.stem).trim(),
     my_answer: str(b.my_answer, 2000).trim(),
@@ -45,8 +46,15 @@ export function parseMistake(b: Record<string, unknown>): MistakeInput | string 
     status,
     kp_ids: kpIds,
   };
-  if (!m.stem && !m.source) return '请至少填写题目来源或题干';
-  return m;
+}
+
+export async function listKnowledgePoints(env: Env) {
+  const { results } = await env.DB.prepare('SELECT id, chapter, name FROM knowledge_points ORDER BY id').all<{
+    id: number;
+    chapter: string;
+    name: string;
+  }>();
+  return results;
 }
 
 export async function setKnowledgePoints(env: Env, mistakeId: number, kpIds: number[]) {

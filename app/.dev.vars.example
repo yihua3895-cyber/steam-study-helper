@@ -2,6 +2,7 @@
 # AI_API_KEY=...
 # AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 # AI_MODEL=qwen-plus
+# AI_VISION_MODEL=qwen-vl-max
 
 # 连接已部署的网站或覆盖本地 worker 令牌时使用：
 # APP_URL=https://你的站点地址

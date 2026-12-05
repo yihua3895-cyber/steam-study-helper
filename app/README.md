@@ -1,8 +1,8 @@
 # steam学习助手 · 学生端 v0.1
 
-面向高中生的错题整理应用。学生可以拍照上传错题，用 LaTeX 记录题干、答案和订正过程，按状态、知识点和关键词筛选，并在复习时先遮住答案自己重做。
+面向高中生的错题整理应用。学生可以拍照上传错题并自动识别题目，用 LaTeX 记录题干、答案和订正过程，按状态、知识点和关键词筛选，并在复习时先遮住答案自己重做。
 
-当前仓库实现的是可本地运行的 **v0.1 学生端**，包括登录注册、错题本、错题图片、LaTeX 公式、个人资料和错题统计，以及一条可本地模拟的“讲解任务 → worker 处理 → 结果回传”链路。默认 worker 不调用真实模型，只生成明确标记的模拟讲解。方案文档中提到的自动识题、正式教学提示、变式训练、教师审核台和 3D 动画尚未完整实现。
+当前仓库实现的是可本地运行的 **v0.1 学生端**，包括登录注册、错题本、错题图片、LaTeX 公式、个人资料和错题统计，以及一条可本地模拟的“讲解/识别任务 → worker 处理 → 结果回传”链路。默认 worker 不调用真实模型，只生成明确标记的模拟讲解和模拟识别结果。方案文档中提到的 Word 试卷导入、正式教学提示、变式训练、教师审核台和 3D 动画尚未完整实现。
 
 ## 1. 如何打开
 
@@ -70,7 +70,7 @@ Vite 会把 `/api` 请求代理到 `http://127.0.0.1:8788`，所以浏览器里�
 | `npm start` | 构建前端后，在 `127.0.0.1:8788` 运行完整应用 |
 | `npm run dev` | 启动 Vite 热更新和 Wrangler 接口服务 |
 | `npm run build` | 用 Vite 构建前端到 `dist/` |
-| `npm run ai:worker` | 启动本地任务 worker；默认使用模拟模型 |
+| `npm run ai:worker` | 启动本地任务 worker，处理讲解和照片识别；默认使用模拟模型 |
 | `npm run typecheck` | 分别检查前端和 Functions/Server 的 TypeScript 类型 |
 
 项目当前没有自动化测试套件。修改后至少应运行：
@@ -106,6 +106,16 @@ npm run ai:worker
 4. 默认模拟模型生成一段讲解，worker 把结果回传为 `done`。
 5. 页面自动显示“已完成”；点击“显示答案”后展示讲解正文。
 
+自动识别题目的流程：
+
+1. 点击“上传错题”，只选择题目照片，保持勾选“保存后自动识别题目”，直接保存。
+2. 页面保存错题和照片，创建 `kind=ocr` 的任务，并转到这道题的编辑页。
+3. worker 领取任务，通过 `GET /api/agent/jobs/:id/images/:imageId` 读取照片，交给视觉模型识别。
+4. 识别结果以 JSON 草稿回传；编辑页自动把题目来源、题干、我的答案、正确答案和推荐知识点填进**空白项**，不覆盖已经手写的内容。
+5. 对照照片核对“需要核对”提示里的分式、上下标等内容，再点击“保存修改”。
+
+编辑页的“自动识别”卡片也可以对已保存的照片重新识别，并选择“填入空白项”或“全部覆盖”。没有配置模型密钥时，识别结果是明确标记的模拟题干，不会读取照片内容。
+
 worker 的日志会显示领取和完成任务。任务表是 D1 中的 `ai_jobs`，所以网站和 worker 即使分开运行，也能通过同一个本地数据库交换状态。
 
 默认只在 `127.0.0.1`/`localhost` 允许本地 worker 令牌 `local`。设置了 `AGENT_TOKEN` 后则以环境变量为准；非本地请求未配置 `AGENT_TOKEN` 时，任务代理接口会拒绝访问。
@@ -124,11 +134,12 @@ Copy-Item .dev.vars.example .dev.vars
 AI_API_KEY=你的服务商密钥
 AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 AI_MODEL=qwen-plus
+AI_VISION_MODEL=qwen-vl-max
 ```
 
-重新启动 `npm run ai:worker`。只要设置了 `AI_API_KEY`，worker 就会向 `${AI_BASE_URL}/chat/completions` 发请求，并使用 `AI_MODEL` 指定的模型。这里使用 OpenAI 兼容接口；具体模型名、可用地域、计费和合规要求需要以服务商当前文档为准。
+重新启动 `npm run ai:worker`。只要设置了 `AI_API_KEY`，worker 就会向 `${AI_BASE_URL}/chat/completions` 发请求：讲解使用 `AI_MODEL`，照片识别使用支持图片输入的 `AI_VISION_MODEL`（默认 `qwen-vl-max`），照片以 base64 data URL 发送。这里使用 OpenAI 兼容接口；具体模型名、可用地域、计费和合规要求需要以服务商当前文档为准。
 
-模型密钥只由本地 worker 读取，不会进入浏览器包，也不会写入 D1。启用真实模型后，错题内容和图片文字可能被发送给服务商，需要先确认隐私和授权要求。
+模型密钥只由本地 worker 读取，不会进入浏览器包，也不会写入 D1。启用真实模型后，错题内容和题目照片会被发送给服务商，需要先确认隐私和授权要求。
 
 ### 本地数据在哪里
 
@@ -226,18 +237,19 @@ vite build（先生成一次 dist/）
 
 浏览器访问 `5173`，前端发往 `/api` 的请求由 Vite 代理到 `8788`。
 
-### 讲解任务链路
+### AI 任务链路
 
 ```text
-错题详情页
-  → POST /api/jobs
-  → D1: ai_jobs(status=pending)
+错题详情页（讲解）/ 错题表单（识别）
+  → POST /api/jobs { mistake_id, kind: explain | ocr }
+  → D1: ai_jobs(kind, status=pending)
   → 本地 worker 轮询 GET /api/agent/next
   → 原子领取并改为 processing
-  → 模拟模型或真实模型生成 result
+  → ocr 任务：GET /api/agent/jobs/:id/images/:imageId 读取照片
+  → 模拟模型或真实模型生成 result（讲解为文本，识别为 JSON 草稿）
   → PUT /api/agent/jobs/:id
   → D1: done / failed
-  → 详情页轮询 GET /api/jobs/:id 并显示结果
+  → 页面通过 useAiJob 轮询 GET /api/jobs/:id 并显示或填入结果
 ```
 
 任务代理使用独立的 `AGENT_TOKEN`，不复用学生 Cookie。本地默认令牌是 `local`，只在本机地址生效。
@@ -260,6 +272,7 @@ app/
 │  ├─ main.tsx
 │  ├─ api.ts
 │  ├─ auth.tsx
+│  ├─ useAiJob.ts
 │  ├─ components/
 │  │  ├─ Layout.tsx
 │  │  └─ MathText.tsx
@@ -279,11 +292,15 @@ app/
 │     ├─ mistakes/
 │     ├─ images/
 │     ├─ profile/
+│     ├─ jobs/
+│     ├─ agent/
 │     ├─ knowledge-points.ts
 │     └─ stats.ts
 ├─ server/
 │  ├─ lib.ts
-│  └─ mistakes.ts
+│  ├─ mistakes.ts
+│  ├─ jobs.ts
+│  └─ images.ts
 ├─ migrations/
 │  ├─ 0001_init.sql
 │  └─ 0002_ai_jobs.sql
@@ -315,8 +332,9 @@ app/
 | 文件 | 写的是什么 |
 |---|---|
 | `src/main.tsx` | React 入口。注册 `/login`、`/mistakes`、`/mistakes/new`、`/mistakes/:id`、`/mistakes/:id/edit`、`/profile` 路由；未知路径重定向到错题本；`RequireAuth` 负责登录保护。 |
-| `src/api.ts` | 前端 API 类型和请求封装。定义错题、知识点、资料、统计和 AI 任务等数据结构，统一处理 JSON、错误响应和 `401`，并提供日期格式化和图片 URL。 |
+| `src/api.ts` | 前端 API 类型和请求封装。定义错题、知识点、资料、统计、AI 任务和识别草稿等数据结构，统一处理 JSON、错误响应和 `401`，并提供识别结果解析、日期格式化和图片 URL。 |
 | `src/auth.tsx` | 认证上下文。维护当前用户和加载状态，提供登录、注册、退出、刷新用户信息，并在启动时调用 `/auth/me`。 |
+| `src/useAiJob.ts` | AI 任务 hook：读取某道错题最近一次指定类型的任务，任务未结束时自动轮询，并提供创建任务的方法；讲解和识别共用。 |
 
 #### 组件
 
@@ -331,9 +349,9 @@ app/
 |---|---|
 | `src/pages/Login.tsx` | 登录/注册切换、表单校验提示、注册昵称、登录后跳回来源页面。 |
 | `src/pages/MistakeList.tsx` | 错题列表；按状态标签、知识点和关键词筛选；搜索输入有 300ms 防抖；展示缩略图、错因和知识点。 |
-| `src/pages/MistakeForm.tsx` | 新建和编辑共用表单；支持点击/拖放上传图片，限制 JPG/PNG/WebP、单张 5MB、每题 6 张；提供 LaTeX 实时预览、错因、知识点和状态选择。 |
+| `src/pages/MistakeForm.tsx` | 新建和编辑共用表单；支持点击/拖放上传图片，限制 JPG/PNG/WebP、单张 5MB、每题 6 张；有照片时可不填题目直接保存，并自动创建识别任务；编辑页展示识别草稿，可填入空白项或全部覆盖；提供 LaTeX 实时预览、错因、知识点和状态选择。 |
 | `src/pages/MistakeDetail.tsx` | 错题详情；展示图片、题干、我的答案、错因和知识点；创建和轮询讲解任务；默认遮住正确答案、订正过程和讲解正文；可快捷切换状态、编辑或删除。 |
-| `worker/ai-worker.mjs` | 本地任务 worker：轮询并领取任务、构造提示词、默认生成本地模拟讲解，或可选调用 OpenAI 兼容的模型接口，最后回传结果。 |
+| `worker/ai-worker.mjs` | 本地任务 worker：轮询并领取任务，按 `kind` 分派讲解或照片识别；默认生成本地模拟结果，或调用 OpenAI 兼容的文本/视觉模型接口；识别结果只保留约定字段和有效知识点，最后回传。 |
 | `src/pages/Profile.tsx` | 个人资料编辑、修改密码、错题总数、各状态数量和出错最多的 5 个知识点。 |
 
 #### 样式
@@ -367,11 +385,12 @@ Cloudflare Pages Functions 按文件路径映射 URL，并通过导出的 `onReq
 | `profile/index.ts` | `PUT /api/profile` | 更新个人资料，字段有长度限制。 |
 | `profile/password.ts` | `PUT /api/profile/password` | 验证旧密码后，用 PBKDF2 重新哈希并保存新密码。 |
 | `stats.ts` | `GET /api/stats` | 返回当前用户错题总数、三种状态数量和排名前 5 的知识点。 |
-| `jobs/index.ts` | `GET /api/jobs?mistake_id=` | 返回当前用户某道错题最近一次的讲解任务。 |
-| `jobs/index.ts` | `POST /api/jobs` | 为本人错题创建讲解任务；已有排队中或生成中的任务时直接返回它。 |
+| `jobs/index.ts` | `GET /api/jobs?mistake_id=&kind=` | 返回当前用户某道错题最近一次的指定任务；`kind` 为 `explain`（默认）或 `ocr`。 |
+| `jobs/index.ts` | `POST /api/jobs` | 为本人错题创建讲解或识别任务；识别要求已有照片；同类任务排队中或处理中时直接返回它。 |
 | `jobs/[id].ts` | `GET /api/jobs/:id` | 返回本人任务的状态和结果，供详情页轮询。 |
-| `agent/next.ts` | `GET /api/agent/next` | 本地 worker 原子领取最早的待处理任务，并附带错题内容。 |
-| `agent/jobs/[id].ts` | `PUT /api/agent/jobs/:id` | worker 回传 `done` 或 `failed` 以及讲解结果或错误。 |
+| `agent/next.ts` | `GET /api/agent/next` | 本地 worker 原子领取最早的待处理任务，并附带错题内容；识别任务还附带知识点列表。 |
+| `agent/jobs/[id].ts` | `PUT /api/agent/jobs/:id` | worker 回传 `done` 或 `failed` 以及结果或错误。 |
+| `agent/jobs/[id]/images/[imageId].ts` | `GET /api/agent/jobs/:id/images/:imageId` | worker 读取正在处理的识别任务所属错题的照片。 |
 
 除 `POST /api/auth/login`、`POST /api/auth/register` 和 `/api/agent/*` 外，其余 `/api` 路由都需要登录。`/api/agent/*` 使用独立的 Bearer token，并在中间件中校验。
 
@@ -380,8 +399,9 @@ Cloudflare Pages Functions 按文件路径映射 URL，并通过导出的 `onReq
 | 文件 | 写的是什么 |
 |---|---|
 | `server/lib.ts` | 后端基础设施：`Env`/`User` 类型、JSON 和错误响应、请求 JSON 读取、PBKDF2 密码哈希/验证、SHA-256、会话创建/读取/清除、当前用户查询、状态和错因白名单、字符串截断。 |
-| `server/mistakes.ts` | 错题领域逻辑：请求校验、知识点去重与关联、为错题批量补知识点和图片 ID、按用户查询单条错题。 |
-| `server/jobs.ts` | 讲解任务逻辑：创建或复用活动任务、查询本人任务、原子领取待处理任务、超时任务重新排队、回传完成/失败状态。 |
+| `server/mistakes.ts` | 错题领域逻辑：请求校验、知识点列表、知识点去重与关联、为错题批量补知识点和图片 ID、按用户查询单条错题。 |
+| `server/jobs.ts` | AI 任务逻辑：任务类型校验、按类型创建或复用活动任务、查询本人任务和处理中任务、原子领取待处理任务、超时任务重新排队、回传完成/失败状态。 |
+| `server/images.ts` | 从 R2 读取图片并生成不缓存的图片响应，供学生和 worker 两个图片接口共用。 |
 
 `functions/` 只负责 HTTP 路由和响应；密码、会话、错题校验等可复用逻辑集中在 `server/`。
 
@@ -390,7 +410,7 @@ Cloudflare Pages Functions 按文件路径映射 URL，并通过导出的 `onReq
 | 文件 | 写的是什么 |
 |---|---|
 | `migrations/0001_init.sql` | 初次建表：用户、会话、个人资料、知识点、错题、错题-知识点关联、错题图片，以及必要索引。 |
-| `migrations/0002_ai_jobs.sql` | 讲解任务表 `ai_jobs`，记录所属用户、错题、状态、结果、错误、领取和完成时间。 |
+| `migrations/0002_ai_jobs.sql` | AI 任务表 `ai_jobs`，记录所属用户、错题、任务类型、状态、结果、错误、领取和完成时间。 |
 | `seed/seed.sql` | 本地演示账号、个人资料和 10 个知识点。 |
 | `seed/README.md` | 演示账号说明。 |
 
@@ -403,7 +423,7 @@ users
   ├─ mistakes          1:N
   │   ├─ mistake_kps   多对多 → knowledge_points
   │   └─ mistake_images
-  ├─ ai_jobs           用户和错题上的异步讲解任务
+  ├─ ai_jobs           用户和错题上的异步讲解/识别任务
   └─ mistake_images    图片也直接记录 user_id，便于所有权校验
 ```
 
@@ -413,6 +433,7 @@ users
 - `mistakes` 和 `mistake_images` 都带 `user_id`，所有读写都按当前用户过滤。
 - `mistake_kps` 是错题和知识点的多对多关系。
 - `error_causes` 在 SQLite 中保存为 JSON 字符串，读取时由 `server/mistakes.ts` 解析为数组。
+- `ai_jobs.kind` 为 `explain`（讲解，结果是文本）或 `ocr`（识别，结果是 JSON 草稿）；识别结果不会直接写入错题，需学生在表单中核对并保存。
 - `ai_jobs.status` 只能是 `pending`、`processing`、`done`、`failed`；`processing` 超过 5 分钟会被下一次领取自动重新排队。
 
 ## 5. 功能范围
@@ -423,16 +444,17 @@ users
 - 新建、查看、编辑、删除本人错题。
 - 按待订正、已订正、待复习三种状态管理错题。
 - 上传、查看、删除错题图片；同一道题最多 6 张。
+- 只上传照片即可保存错题，自动识别题目来源、题干、答案和推荐知识点，核对后保存。
 - 题干、答案、订正过程使用 `$...$` / `$$...$$` 写 LaTeX 并实时预览。
 - 按状态、知识点筛选错题，按来源、题干、错因说明搜索。
 - 详情页默认遮住答案和订正过程。
 - 个人资料、修改密码、错题状态统计和高频知识点统计。
-- 异步讲解任务、worker 领取/回传、页面自动轮询和结果展示。
+- 异步讲解和识别任务、worker 领取/回传、页面自动轮询和结果展示。
 - 默认本地模拟模型，以及可选的 OpenAI 兼容真实模型调用。
 
 尚未实现：
 
-- 图片 OCR、Word 试卷导入和自动识别公式。
+- Word 试卷导入、整张试卷自动切题；照片识别的准确率评测和易混符号高亮。
 - 正式教学提示的分级、答案校验、变式题和教师审核。
 - 知识点掌握状态的完整规则。
 - 3D 动画、组卷、导出、班级/教师端。
@@ -445,6 +467,7 @@ users
 - 会话令牌是 32 字节随机值；数据库只存哈希；Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下加 `Secure`。
 - 登录以外的接口统一经过 `_middleware.ts`。
 - `/api/agent/*` 使用独立 Bearer token；本地默认令牌只对 `127.0.0.1`/`localhost` 生效，生产环境未配置 `AGENT_TOKEN` 时会关闭任务代理。
+- worker 只能读取处于 `processing` 状态的识别任务所属错题的照片；任务结束后该接口返回 404。
 - 错题和图片按用户隔离；访问不属于当前用户的资源统一按 404 处理。
 - 图片只允许 JPG、PNG、WebP，单张不超过 5MB，每题最多 6 张；响应使用 `private, no-store`。
 - 普通文本进入 KaTeX 前会进行 HTML 转义，KaTeX 的 `trust` 为关闭状态。

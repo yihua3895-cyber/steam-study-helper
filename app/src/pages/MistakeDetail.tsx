@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, formatDate, imageUrl, STATUS_LABEL, type AiJob, type AiJobStatus, type Mistake, type Status } from '../api';
+import { api, formatDate, imageUrl, STATUS_LABEL, type AiJobStatus, type Mistake, type Status } from '../api';
 import { MathText } from '../components/MathText';
+import { useAiJob } from '../useAiJob';
 import { StatusBadge } from './MistakeList';
 
 const JOB_LABEL: Record<AiJobStatus, string> = {
@@ -26,10 +27,8 @@ export function MistakeDetailPage() {
   const [m, setM] = useState<Mistake | null>(null);
   const [err, setErr] = useState('');
   const [showAnswer, setShowAnswer] = useState(false);
-  const [aiJob, setAiJob] = useState<AiJob | null>(null);
-  const [aiErr, setAiErr] = useState('');
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiPollTick, setAiPollTick] = useState(0);
+  const { job: aiJob, error: aiErr, busy: aiBusy, start: startJob } = useAiJob(Number(id), 'explain');
+  const startExplain = () => void startJob();
 
   useEffect(() => {
     api<{ item: Mistake }>(`/mistakes/${id}`).then(
@@ -37,49 +36,6 @@ export function MistakeDetailPage() {
       (e) => setErr((e as Error).message),
     );
   }, [id]);
-
-  useEffect(() => {
-    const mistakeId = Number(id);
-    if (!Number.isInteger(mistakeId) || mistakeId <= 0) return;
-    api<{ job: AiJob | null }>(`/jobs?mistake_id=${mistakeId}`).then(
-      (r) => setAiJob(r.job),
-      (e) => setAiErr((e as Error).message),
-    );
-  }, [id]);
-
-  useEffect(() => {
-    if (!aiJob || (aiJob.status !== 'pending' && aiJob.status !== 'processing')) return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const r = await api<{ job: AiJob }>(`/jobs/${aiJob.id}`);
-        if (cancelled) return;
-        setAiJob(r.job);
-        setAiErr('');
-      } catch (e) {
-        if (cancelled) return;
-        setAiErr((e as Error).message);
-        setAiPollTick((n) => n + 1);
-      }
-    }, 1200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [aiJob, aiPollTick]);
-
-  const startExplain = async () => {
-    setAiBusy(true);
-    setAiErr('');
-    try {
-      const r = await api<{ job: AiJob }>('/jobs', { method: 'POST', json: { mistake_id: Number(id) } });
-      setAiJob(r.job);
-    } catch (e) {
-      setAiErr((e as Error).message);
-    } finally {
-      setAiBusy(false);
-    }
-  };
 
   const setStatus = async (status: Status) => {
     try {
@@ -168,7 +124,7 @@ export function MistakeDetailPage() {
                 </span>
               ))}
             </div>
-            <Block label="题干" text={m.stem} />
+            <Block label="题干" text={m.stem} empty={m.image_ids.length ? '还没整理，可在编辑页自动识别照片' : '未填写'} />
             <Block label="我的答案" text={m.my_answer} />
             {m.error_note && <Block label="卡在哪一步" text={m.error_note} />}
             {m.knowledge_points.length > 0 && (

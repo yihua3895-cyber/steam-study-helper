@@ -63,11 +63,12 @@ export interface Stats {
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'done' | 'failed';
+export type AiJobKind = 'explain' | 'ocr';
 
 export interface AiJob {
   id: number;
   mistake_id: number;
-  kind: string;
+  kind: AiJobKind;
   status: AiJobStatus;
   result: string;
   error: string;
@@ -75,6 +76,28 @@ export interface AiJob {
   finished_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export const OCR_TEXT_FIELDS = ['source', 'stem', 'my_answer', 'correct_answer'] as const;
+
+export type OcrDraft = Record<(typeof OCR_TEXT_FIELDS)[number] | 'notes', string> & { kp_ids: number[] };
+
+/** 解析识别任务的结果；格式不对时返回 null。 */
+export function parseOcrDraft(result: string): OcrDraft | null {
+  try {
+    const raw = JSON.parse(result) as Partial<Record<keyof OcrDraft, unknown>>;
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    return {
+      source: text(raw.source),
+      stem: text(raw.stem),
+      my_answer: text(raw.my_answer),
+      correct_answer: text(raw.correct_answer),
+      notes: text(raw.notes),
+      kp_ids: Array.isArray(raw.kp_ids) ? raw.kp_ids.filter((n): n is number => Number.isInteger(n)) : [],
+    };
+  } catch {
+    return null;
+  }
 }
 
 export class ApiError extends Error {
