@@ -8,6 +8,7 @@
     "start": "vite build && wrangler pages dev --port 8788 --ip 127.0.0.1",
     "build": "vite build",
     "db:init": "wrangler d1 migrations apply steam-db --local && wrangler d1 execute steam-db --local --file seed/seed.sql",
+    "ai:worker": "node worker/ai-worker.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.functions.json --noEmit"
   },
   "dependencies": {

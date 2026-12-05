@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, formatDate, imageUrl, STATUS_LABEL, type Mistake, type Status } from '../api';
+import { api, formatDate, imageUrl, STATUS_LABEL, type AiJob, type AiJobStatus, type Mistake, type Status } from '../api';
 import { MathText } from '../components/MathText';
 import { StatusBadge } from './MistakeList';
+
+const JOB_LABEL: Record<AiJobStatus, string> = {
+  pending: '等待 worker',
+  processing: '正在生成',
+  done: '已完成',
+  failed: '生成失败',
+};
 
 function Block({ label, text, empty = '未填写' }: { label: string; text: string; empty?: string }) {
   return (
@@ -19,6 +26,10 @@ export function MistakeDetailPage() {
   const [m, setM] = useState<Mistake | null>(null);
   const [err, setErr] = useState('');
   const [showAnswer, setShowAnswer] = useState(false);
+  const [aiJob, setAiJob] = useState<AiJob | null>(null);
+  const [aiErr, setAiErr] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiPollTick, setAiPollTick] = useState(0);
 
   useEffect(() => {
     api<{ item: Mistake }>(`/mistakes/${id}`).then(
@@ -26,6 +37,49 @@ export function MistakeDetailPage() {
       (e) => setErr((e as Error).message),
     );
   }, [id]);
+
+  useEffect(() => {
+    const mistakeId = Number(id);
+    if (!Number.isInteger(mistakeId) || mistakeId <= 0) return;
+    api<{ job: AiJob | null }>(`/jobs?mistake_id=${mistakeId}`).then(
+      (r) => setAiJob(r.job),
+      (e) => setAiErr((e as Error).message),
+    );
+  }, [id]);
+
+  useEffect(() => {
+    if (!aiJob || (aiJob.status !== 'pending' && aiJob.status !== 'processing')) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const r = await api<{ job: AiJob }>(`/jobs/${aiJob.id}`);
+        if (cancelled) return;
+        setAiJob(r.job);
+        setAiErr('');
+      } catch (e) {
+        if (cancelled) return;
+        setAiErr((e as Error).message);
+        setAiPollTick((n) => n + 1);
+      }
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [aiJob, aiPollTick]);
+
+  const startExplain = async () => {
+    setAiBusy(true);
+    setAiErr('');
+    try {
+      const r = await api<{ job: AiJob }>('/jobs', { method: 'POST', json: { mistake_id: Number(id) } });
+      setAiJob(r.job);
+    } catch (e) {
+      setAiErr((e as Error).message);
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const setStatus = async (status: Status) => {
     try {
@@ -155,6 +209,52 @@ export function MistakeDetailPage() {
               </button>
             </section>
           )}
+
+          <section className="card stack">
+            <div className="row">
+              <h2 className="title-md">AI 思路讲解</h2>
+              <span className="spacer" />
+              {aiJob && <span className="badge badge-outline">{JOB_LABEL[aiJob.status]}</span>}
+            </div>
+            <p className="muted body-sm">
+              由本地 worker 异步处理。未配置模型密钥时使用模拟结果，用来验证完整任务流程。
+            </p>
+            {aiErr && <div className="form-error">{aiErr}</div>}
+            {!aiJob && (
+              <button className="btn btn-secondary" onClick={startExplain} disabled={aiBusy}>
+                {aiBusy ? '正在创建任务…' : '生成思路讲解'}
+              </button>
+            )}
+            {(aiJob?.status === 'pending' || aiJob?.status === 'processing') && (
+              <div className="answer-cover">
+                <p className="title-sm">{aiJob.status === 'pending' ? '任务已排队' : '正在生成讲解'}</p>
+                <p className="muted">
+                  {aiJob.status === 'pending'
+                    ? '等待本地 worker 领取任务，请确认 worker 已启动。'
+                    : '结果生成后会自动显示，不需要刷新页面。'}
+                </p>
+              </div>
+            )}
+            {aiJob?.status === 'done' &&
+              (showAnswer ? (
+                <MathText text={aiJob.result} />
+              ) : (
+                <div className="answer-cover">
+                  <p className="title-sm">讲解已生成</p>
+                  <p className="muted">先自己重做，显示答案后再查看讲解。</p>
+                </div>
+              ))}
+            {aiJob?.status === 'failed' && (
+              <div className="form-error">{aiJob.error || '讲解生成失败，请检查 worker 日志后重试。'}</div>
+            )}
+            {(aiJob?.status === 'done' || aiJob?.status === 'failed') && (
+              <div>
+                <button className="btn btn-secondary" onClick={startExplain} disabled={aiBusy}>
+                  {aiBusy ? '正在创建任务…' : '重新生成'}
+                </button>
+              </div>
+            )}
+          </section>
 
           <section className="card stack">
             <h2 className="title-md">这道题现在的状态</h2>

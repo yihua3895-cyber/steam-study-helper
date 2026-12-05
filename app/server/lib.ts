@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   FILES: R2Bucket;
+  AGENT_TOKEN?: string;
 }
 
 export interface User {

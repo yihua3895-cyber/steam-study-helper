@@ -62,6 +62,21 @@ export interface Stats {
   topKnowledgePoints: (KnowledgePoint & { n: number })[];
 }
 
+export type AiJobStatus = 'pending' | 'processing' | 'done' | 'failed';
+
+export interface AiJob {
+  id: number;
+  mistake_id: number;
+  kind: string;
+  status: AiJobStatus;
+  result: string;
+  error: string;
+  claimed_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
