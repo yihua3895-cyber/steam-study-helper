@@ -7,7 +7,9 @@ const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0
 /** worker 只能读取自己正在处理的识别任务所属错题的图片。 */
 export const onRequestGet: Handler = async ({ env, params }) => {
   const job = await findProcessingJob(env, idOf(params.id));
-  if (!job || job.kind !== 'ocr') return error('任务不存在或未在识别中', 404);
+  if (!job || (job.kind !== 'ocr' && job.kind !== 'transcribe') || !job.mistake_id) {
+    return error('任务不存在或未在识别中', 404);
+  }
   const img = await env.DB.prepare(
     'SELECT id, r2_key, content_type FROM mistake_images WHERE id = ? AND mistake_id = ? AND user_id = ?',
   )

@@ -13,6 +13,9 @@ import { LoginPage } from './pages/Login';
 import { MistakeListPage } from './pages/MistakeList';
 import { MistakeFormPage } from './pages/MistakeForm';
 import { MistakeDetailPage } from './pages/MistakeDetail';
+import { MistakeExplainPage } from './pages/MistakeExplain';
+import { PaperNewPage } from './pages/PaperNew';
+import { PaperSelectPage } from './pages/PaperSelect';
 import { ProfilePage } from './pages/Profile';
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -38,8 +41,18 @@ function App() {
         <Route path="/mistakes/new" element={<MistakeFormPage />} />
         <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
         <Route path="/mistakes/:id/edit" element={<MistakeFormPage />} />
+        <Route path="/papers/new" element={<PaperNewPage />} />
+        <Route path="/papers/:id" element={<PaperSelectPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>
+      <Route
+        path="/mistakes/:id/explain"
+        element={
+          <RequireAuth>
+            <MistakeExplainPage />
+          </RequireAuth>
+        }
+      />
       <Route path="*" element={<Navigate to="/mistakes" replace />} />
     </Routes>
   );

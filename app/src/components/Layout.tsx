@@ -46,7 +46,10 @@ export function AppLayout() {
               错题本
             </NavLink>
             <NavLink to="/mistakes/new" className="nav-link" onClick={close}>
-              上传错题
+              拍单题
+            </NavLink>
+            <NavLink to="/papers/new" className="nav-link" onClick={close}>
+              传整张试卷
             </NavLink>
             <NavLink to="/profile" className="nav-link" onClick={close}>
               个人资料

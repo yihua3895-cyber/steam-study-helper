@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, formatDate, imageUrl, STATUS_LABEL, type AiJobStatus, type Mistake, type Status } from '../api';
+import {
+  api,
+  formatDate,
+  imageUrl,
+  STATUS_LABEL,
+  type AiJobStatus,
+  type Mistake,
+  type Status,
+} from '../api';
 import { MathText } from '../components/MathText';
-import { useAiJob } from '../useAiJob';
+import { PipelinePanel } from '../components/PipelinePanel';
+import { isActiveJob, useAiJob } from '../useAiJob';
 import { StatusBadge } from './MistakeList';
 
 const JOB_LABEL: Record<AiJobStatus, string> = {
   pending: '等待 worker',
-  processing: '正在生成',
+  processing: '正在处理',
   done: '已完成',
-  failed: '生成失败',
+  failed: '处理失败',
 };
 
 function Block({ label, text, empty = '未填写' }: { label: string; text: string; empty?: string }) {
@@ -23,19 +32,112 @@ function Block({ label, text, empty = '未填写' }: { label: string; text: stri
 
 export function MistakeDetailPage() {
   const { id } = useParams();
+  const mistakeId = Number(id);
   const navigate = useNavigate();
+
   const [m, setM] = useState<Mistake | null>(null);
   const [err, setErr] = useState('');
   const [showAnswer, setShowAnswer] = useState(false);
-  const { job: aiJob, error: aiErr, busy: aiBusy, start: startJob } = useAiJob(Number(id), 'explain');
-  const startExplain = () => void startJob();
+  const [reviewStem, setReviewStem] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const transcribe = useAiJob(Number.isInteger(mistakeId) ? mistakeId : undefined, 'transcribe');
+  const solve = useAiJob(Number.isInteger(mistakeId) ? mistakeId : undefined, 'solve');
+  const wasTranscribeActive = useRef(false);
+  const wasSolveActive = useRef(false);
+
+  const loadMistake = useCallback(async () => {
+    if (!Number.isInteger(mistakeId)) return;
+    try {
+      const r = await api<{ item: Mistake }>(`/mistakes/${mistakeId}`);
+      setM(r.item);
+      setReviewStem(r.item.stem);
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }, [mistakeId]);
 
   useEffect(() => {
-    api<{ item: Mistake }>(`/mistakes/${id}`).then(
-      (r) => setM(r.item),
-      (e) => setErr((e as Error).message),
-    );
-  }, [id]);
+    void loadMistake();
+  }, [loadMistake]);
+
+  // 任务从进行中转为结束时，重新拉取错题以拿到 Agent 写回的字段和最新状态
+  useEffect(() => {
+    if (isActiveJob(transcribe.job)) {
+      wasTranscribeActive.current = true;
+    } else if (transcribe.job && wasTranscribeActive.current) {
+      wasTranscribeActive.current = false;
+      void loadMistake();
+    }
+  }, [transcribe.job, loadMistake]);
+
+  useEffect(() => {
+    if (isActiveJob(solve.job)) {
+      wasSolveActive.current = true;
+    } else if (solve.job && wasSolveActive.current) {
+      wasSolveActive.current = false;
+      void loadMistake();
+    }
+  }, [solve.job, loadMistake]);
+
+  const confirmAndSolve = async (stemText: string) => {
+    if (!m) return;
+    const trimmed = stemText.trim();
+    if (!trimmed) {
+      setErr('请先填写或核对题干');
+      return;
+    }
+    setActionBusy(true);
+    setErr('');
+    try {
+      const r = await api<{ item: Mistake }>(`/mistakes/${m.id}/confirm`, {
+        method: 'POST',
+        json: { stem: trimmed },
+      });
+      setM(r.item);
+      setReviewStem(r.item.stem);
+      await solve.refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const triggerTranscribe = async () => {
+    if (!m) return;
+    setActionBusy(true);
+    setErr('');
+    try {
+      await transcribe.start(m.id);
+      await loadMistake();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handOverToAgent = async () => {
+    if (!m) return;
+    if (m.image_ids.length > 0) {
+      await triggerTranscribe();
+    } else if (m.stem.trim()) {
+      await confirmAndSolve(m.stem);
+    } else {
+      setErr('请先在编辑页上传照片或填写题干');
+    }
+  };
+
+  const retryFailed = async () => {
+    if (!m) return;
+    if (m.ai_meta.last_failed_kind === 'transcribe') {
+      await triggerTranscribe();
+    } else {
+      await confirmAndSolve(m.stem);
+    }
+  };
 
   const setStatus = async (status: Status) => {
     try {
@@ -73,6 +175,18 @@ export function MistakeDetailPage() {
     );
   }
 
+  const uncertain = m.ai_meta.transcribe?.uncertain ?? [];
+  const isMultiQuestion = Boolean(m.ai_meta.transcribe?.is_multi_question);
+  const conflict = m.ai_meta.solve?.answer_conflict;
+  const checks = m.ai_meta.solve?.checks ?? [];
+  const warnings = m.ai_meta.solve?.warnings ?? [];
+  const lastFailedKind = m.ai_meta.last_failed_kind;
+  const failedError =
+    (lastFailedKind === 'transcribe' ? transcribe.job?.error : solve.job?.error) ||
+    solve.job?.error ||
+    transcribe.job?.error ||
+    '处理失败，请检查本地 worker 日志后重试。';
+
   return (
     <div className="container page">
       <div className="page-head">
@@ -80,7 +194,7 @@ export function MistakeDetailPage() {
           <p className="caption">
             <Link to="/mistakes">错题本</Link> / 第 {m.id} 题 · {formatDate(m.created_at)}
           </p>
-          <h1 className="display-lg">{m.source || '未填写来源'}</h1>
+          <h1 className="display-lg">{m.source || `错题 #${m.id}`}</h1>
         </div>
         <div className="row">
           <Link to={`/mistakes/${m.id}/edit`} className="btn btn-secondary">
@@ -92,7 +206,20 @@ export function MistakeDetailPage() {
         </div>
       </div>
 
-      {err && <div className="form-error" style={{ marginBottom: 24 }}>{err}</div>}
+      {err && (
+        <div className="form-error" style={{ marginBottom: 24 }}>
+          {err}
+        </div>
+      )}
+
+      {(m.pipeline_state === 'transcribing' || m.pipeline_state === 'solving') && (
+        <div style={{ marginBottom: 24 }}>
+          <PipelinePanel
+            pipelineState={m.pipeline_state}
+            job={m.pipeline_state === 'transcribing' ? transcribe.job : solve.job}
+          />
+        </div>
+      )}
 
       <div className="detail-grid">
         <section className="card-dark">
@@ -115,6 +242,96 @@ export function MistakeDetailPage() {
         </section>
 
         <div className="stack" style={{ gap: 24 }}>
+          {m.pipeline_state === 'needs_review' && (
+            <section className="card stack">
+              <div className="row">
+                <h2 className="title-lg">核对识别出的题干</h2>
+                <span className="spacer" />
+                <span className="badge badge-coral">待核对</span>
+              </div>
+              {isMultiQuestion && (
+                <div className="banner-warn">
+                  照片里好像有多道题，建议改用 <Link to="/papers/new">传整张试卷</Link> 一次性切分。当前请确认下方只保留你想整理的那一道题。
+                </div>
+              )}
+              {uncertain.length > 0 && (
+                <div className="banner-warn">
+                  <div className="title-sm" style={{ marginBottom: 6 }}>
+                    以下位置请重点对照原图核对：
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {uncertain.map((u, idx) => (
+                      <li key={idx} className="body-sm">
+                        {u}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="field">
+                <label htmlFor="review-stem">题干（可直接修改，公式用 $…$）</label>
+                <textarea
+                  id="review-stem"
+                  className="textarea"
+                  rows={5}
+                  value={reviewStem}
+                  onChange={(e) => setReviewStem(e.target.value)}
+                />
+                <div className="math-preview">{reviewStem && <MathText text={reviewStem} />}</div>
+              </div>
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={actionBusy || !reviewStem.trim()}
+                  onClick={() => void confirmAndSolve(reviewStem)}
+                >
+                  {actionBusy ? '正在提交…' : '确认题干，开始解题'}
+                </button>
+                {m.image_ids.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={actionBusy}
+                    onClick={() => void triggerTranscribe()}
+                  >
+                    重新识别照片
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {m.pipeline_state === 'failed' && (
+            <section className="card stack">
+              <div className="row">
+                <h2 className="title-md">Agent 处理失败</h2>
+                <span className="spacer" />
+                <span className="badge badge-state-failed">失败</span>
+              </div>
+              <div className="form-error">{failedError}</div>
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={actionBusy}
+                  onClick={() => void retryFailed()}
+                >
+                  {actionBusy
+                    ? '正在重试…'
+                    : lastFailedKind === 'transcribe'
+                      ? '重试识别照片'
+                      : '重试解题与讲解'}
+                </button>
+                {m.stem.trim() && lastFailedKind !== 'transcribe' && (
+                  <Link to={`/mistakes/${m.id}/edit`} className="btn btn-secondary">
+                    修改题干
+                  </Link>
+                )}
+              </div>
+            </section>
+          )}
+
           <section className="card stack">
             <div className="row">
               <StatusBadge status={m.status} />
@@ -123,9 +340,28 @@ export function MistakeDetailPage() {
                   {c}
                 </span>
               ))}
+              {m.pipeline_state === 'manual' && (
+                <>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={actionBusy}
+                    onClick={() => void handOverToAgent()}
+                  >
+                    {actionBusy ? '正在启动…' : '交给 Agent 重新整理'}
+                  </button>
+                </>
+              )}
             </div>
-            <Block label="题干" text={m.stem} empty={m.image_ids.length ? '还没整理，可在编辑页自动识别照片' : '未填写'} />
-            <Block label="我的答案" text={m.my_answer} />
+            {m.pipeline_state !== 'needs_review' && (
+              <Block
+                label="题干"
+                text={m.stem}
+                empty={m.pipeline_state === 'transcribing' ? '正在识别照片中的题干…' : '未填写'}
+              />
+            )}
+            {m.my_answer && <Block label="我的答案" text={m.my_answer} />}
             {m.error_note && <Block label="卡在哪一步" text={m.error_note} />}
             {m.knowledge_points.length > 0 && (
               <div>
@@ -144,73 +380,117 @@ export function MistakeDetailPage() {
             )}
           </section>
 
-          {showAnswer ? (
-            <section className="card-cream stack">
-              <div className="row">
-                <h2 className="title-lg">答案与订正</h2>
-                <span className="spacer" />
-                <button className="btn btn-secondary btn-sm" onClick={() => setShowAnswer(false)}>
-                  遮住答案
-                </button>
+          {m.pipeline_state === 'ready' && conflict && (
+            <section className="card stack banner-warn">
+              <h2 className="title-md" style={{ margin: 0 }}>
+                答案存疑：卷面答案与 Agent 验算不一致
+              </h2>
+              <p className="body-sm" style={{ margin: 0 }}>
+                {conflict.note}
+              </p>
+              <div className="grid-2">
+                <div>
+                  <div className="caption">卷面参考答案</div>
+                  <MathText text={conflict.printed} />
+                </div>
+                <div>
+                  <div className="caption">Agent 验算结果</div>
+                  <MathText text={conflict.agent} />
+                </div>
               </div>
-              <Block label="正确答案" text={m.correct_answer} />
-              <Block label="订正过程" text={m.correction} empty="还没有写订正过程" />
-            </section>
-          ) : (
-            <section className="answer-cover">
-              <h2 className="display-sm">先自己重做一遍</h2>
-              <p className="muted">答案和订正过程已遮住，做完再看。</p>
-              <button className="btn btn-primary" onClick={() => setShowAnswer(true)}>
-                显示答案
-              </button>
             </section>
           )}
 
-          <section className="card stack">
-            <div className="row">
-              <h2 className="title-md">AI 思路讲解</h2>
-              <span className="spacer" />
-              {aiJob && <span className="badge badge-outline">{JOB_LABEL[aiJob.status]}</span>}
-            </div>
-            <p className="muted body-sm">
-              由本地 worker 异步处理。未配置模型密钥时使用模拟结果，用来验证完整任务流程。
-            </p>
-            {aiErr && <div className="form-error">{aiErr}</div>}
-            {!aiJob && (
-              <button className="btn btn-secondary" onClick={startExplain} disabled={aiBusy}>
-                {aiBusy ? '正在创建任务…' : '生成思路讲解'}
-              </button>
-            )}
-            {(aiJob?.status === 'pending' || aiJob?.status === 'processing') && (
-              <div className="answer-cover">
-                <p className="title-sm">{aiJob.status === 'pending' ? '任务已排队' : '正在生成讲解'}</p>
-                <p className="muted">
-                  {aiJob.status === 'pending'
-                    ? '等待本地 worker 领取任务，请确认 worker 已启动。'
-                    : '结果生成后会自动显示，不需要刷新页面。'}
-                </p>
-              </div>
-            )}
-            {aiJob?.status === 'done' &&
-              (showAnswer ? (
-                <MathText text={aiJob.result} />
-              ) : (
-                <div className="answer-cover">
-                  <p className="title-sm">讲解已生成</p>
-                  <p className="muted">先自己重做，显示答案后再查看讲解。</p>
+          {(m.pipeline_state === 'ready' || m.pipeline_state === 'manual') &&
+            (showAnswer ? (
+              <section className="card-cream stack">
+                <div className="row">
+                  <h2 className="title-lg">答案与订正</h2>
+                  {m.pipeline_state === 'ready' && <span className="badge badge-coral">AI 生成</span>}
+                  <span className="spacer" />
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowAnswer(false)}>
+                    遮住答案
+                  </button>
                 </div>
-              ))}
-            {aiJob?.status === 'failed' && (
-              <div className="form-error">{aiJob.error || '讲解生成失败，请检查 worker 日志后重试。'}</div>
-            )}
-            {(aiJob?.status === 'done' || aiJob?.status === 'failed') && (
-              <div>
-                <button className="btn btn-secondary" onClick={startExplain} disabled={aiBusy}>
-                  {aiBusy ? '正在创建任务…' : '重新生成'}
+                <Block label="正确答案" text={m.correct_answer} />
+                <Block label="订正过程" text={m.correction} empty="还没有订正过程" />
+                {checks.length > 0 && (
+                  <details className="details-box" style={{ marginTop: 8 }}>
+                    <summary className="caption" style={{ cursor: 'pointer' }}>
+                      查看验算记录（{checks.length} 条）
+                    </summary>
+                    <ul className="stack" style={{ gap: 6, margin: '10px 0 0', paddingLeft: 18 }}>
+                      {checks.map((c, idx) => (
+                        <li key={idx} className="body-sm">
+                          <strong>{c.ok ? '✓' : '!'}</strong> {c.claim}：{c.result}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {warnings.length > 0 && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    提示：{warnings.join('；')}
+                  </p>
+                )}
+              </section>
+            ) : (
+              <section className="answer-cover">
+                <h2 className="display-sm">先自己重做一遍</h2>
+                <p className="muted">答案和订正过程已遮住，做完再看。</p>
+                <button className="btn btn-primary" onClick={() => setShowAnswer(true)}>
+                  显示答案
                 </button>
+              </section>
+            ))}
+
+          {(m.pipeline_state === 'ready' || m.pipeline_state === 'manual') && (
+            <section className="card stack">
+              <div className="row">
+                <h2 className="title-md">AI 互动讲解网页</h2>
+                <span className="spacer" />
+                {solve.job && <span className="badge badge-outline">{JOB_LABEL[solve.job.status]}</span>}
               </div>
-            )}
-          </section>
+              <p className="muted body-sm">
+                按单题生成独立的互动讲解网页（支持分步展开、2D 短片演示，答案默认在最后一步才出现）。
+              </p>
+              {solve.error && <div className="form-error">{solve.error}</div>}
+              {solve.job?.status === 'done' ? (
+                <div className="row">
+                  <Link to={`/mistakes/${m.id}/explain`} className="btn btn-primary">
+                    打开讲解网页
+                  </Link>
+                  <a
+                    href={`/mistakes/${m.id}/explain`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary"
+                  >
+                    新标签页打开 ↗
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void confirmAndSolve(m.stem)}
+                    disabled={actionBusy || !m.stem.trim()}
+                  >
+                    {actionBusy ? '正在创建任务…' : '重新生成'}
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void confirmAndSolve(m.stem)}
+                    disabled={actionBusy || !m.stem.trim()}
+                  >
+                    {actionBusy ? '正在创建任务…' : '生成互动讲解网页'}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="card stack">
             <h2 className="title-md">这道题现在的状态</h2>

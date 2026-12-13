@@ -98,31 +98,22 @@ cd "C:\Users\huangyh\Documents\ChatGPT\web development\app"
 npm run ai:worker
 ```
 
-然后打开 `http://127.0.0.1:8788`，登录或注册，进入任意错题的详情页：
+然后打开 `http://127.0.0.1:8788`，登录或注册，按单题 Agent 流程体验：
 
-1. 点击“生成思路讲解”。
-2. 页面创建 `pending` 任务并开始轮询。
-3. 本地 worker 领取任务，状态变为 `processing`。
-4. 默认模拟模型生成一段讲解，worker 把结果回传为 `done`。
-5. 页面自动显示“已完成”；点击“显示答案”后展示讲解正文。
+1. 点击导航栏的「拍单题」，只需上传题目照片（可选填错因与卡点），提交后系统会自动创建 `transcribe` 识别任务并跳到详情页。
+2. 本地 worker 领取任务，依次执行图片预处理与题干转写，实时上报进度；完成后详情页进入「待核对」状态。
+3. 核对并按需修正识别出的题干后，点击「确认题干，开始解题」，创建 `solve` 任务。
+4. worker 依次完成解题与 `mathjs` 数值验算、生成 `exam-explainer` 互动讲解页并自动校验；完成后自动写回正确答案与完整订正过程，并可一键打开互动讲解网页。
 
-自动识别题目的流程：
+也可以点击导航栏的「传整张试卷」一次上传多页试卷照片：worker 会自动摆正页面、切出候选题并预勾疑似错题，学生勾选后批量生成独立错题并自动进入识别与待核对流程。
 
-1. 点击“上传错题”，只选择题目照片，保持勾选“保存后自动识别题目”，直接保存。
-2. 页面保存错题和照片，创建 `kind=ocr` 的任务，并转到这道题的编辑页。
-3. worker 领取任务，通过 `GET /api/agent/jobs/:id/images/:imageId` 读取照片，交给视觉模型识别。
-4. 识别结果以 JSON 草稿回传；编辑页自动把题目来源、题干、我的答案、正确答案和推荐知识点填进**空白项**，不覆盖已经手写的内容。
-5. 对照照片核对“需要核对”提示里的分式、上下标等内容，再点击“保存修改”。
-
-编辑页的“自动识别”卡片也可以对已保存的照片重新识别，并选择“填入空白项”或“全部覆盖”。没有配置模型密钥时，识别结果是明确标记的模拟题干，不会读取照片内容。
-
-worker 的日志会显示领取和完成任务。任务表是 D1 中的 `ai_jobs`，所以网站和 worker 即使分开运行，也能通过同一个本地数据库交换状态。
+没有配置 `GEMINI_API_KEY` 时，worker 自动以**本地模拟模式**运行（不调用外部模型、不读取真实图片），可完整验证前后端与进度条链路。
 
 默认只在 `127.0.0.1`/`localhost` 允许本地 worker 令牌 `local`。设置了 `AGENT_TOKEN` 后则以环境变量为准；非本地请求未配置 `AGENT_TOKEN` 时，任务代理接口会拒绝访问。
 
-#### 切换到真实模型
+#### 切换到真实模型（Gemini）
 
-worker 默认使用明确标记的本地模拟结果。要调用真实模型，复制配置示例：
+要调用真实 Gemini 模型，复制配置示例：
 
 ```powershell
 Copy-Item .dev.vars.example .dev.vars
@@ -131,13 +122,13 @@ Copy-Item .dev.vars.example .dev.vars
 然后在 `.dev.vars` 中填写：
 
 ```dotenv
-AI_API_KEY=你的服务商密钥
-AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-AI_MODEL=qwen-plus
-AI_VISION_MODEL=qwen-vl-max
+GEMINI_API_KEY=你的 Gemini API Key
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+GEMINI_MODEL=gemini-2.5-flash
+AGENT_CONCURRENCY=2
 ```
 
-重新启动 `npm run ai:worker`。只要设置了 `AI_API_KEY`，worker 就会向 `${AI_BASE_URL}/chat/completions` 发请求：讲解使用 `AI_MODEL`，照片识别使用支持图片输入的 `AI_VISION_MODEL`（默认 `qwen-vl-max`），照片以 base64 data URL 发送。这里使用 OpenAI 兼容接口；具体模型名、可用地域、计费和合规要求需要以服务商当前文档为准。
+重新启动 `npm run ai:worker`。只要设置了 `GEMINI_API_KEY`，worker 就会通过 OpenAI 兼容接口调用 Gemini 完成识图、带工具调用的解题验算与互动讲解生成。
 
 模型密钥只由本地 worker 读取，不会进入浏览器包，也不会写入 D1。启用真实模型后，错题内容和题目照片会被发送给服务商，需要先确认隐私和授权要求。
 
@@ -240,16 +231,13 @@ vite build（先生成一次 dist/）
 ### AI 任务链路
 
 ```text
-错题详情页（讲解）/ 错题表单（识别）
-  → POST /api/jobs { mistake_id, kind: explain | ocr }
-  → D1: ai_jobs(kind, status=pending)
-  → 本地 worker 轮询 GET /api/agent/next
-  → 原子领取并改为 processing
-  → ocr 任务：GET /api/agent/jobs/:id/images/:imageId 读取照片
-  → 模拟模型或真实模型生成 result（讲解为文本，识别为 JSON 草稿）
-  → PUT /api/agent/jobs/:id
-  → D1: done / failed
-  → 页面通过 useAiJob 轮询 GET /api/jobs/:id 并显示或填入结果
+拍单题上传照片
+  → POST /api/jobs { mistake_id, kind: transcribe }
+  → worker（worker/index.mjs）领取任务，实时 POST /api/agent/jobs/:id/progress 上报进度并刷新心跳
+  → 预处理图片 → 识图转写 → PUT /api/agent/jobs/:id（写回题干/来源/知识点，状态变为 needs_review）
+  → 学生在详情页核对题干 → POST /api/mistakes/:id/confirm（创建 solve 任务，状态变为 solving）
+  → worker 执行：解题 + mathjs 验算 → 生成 exam-explainer 讲解页 → KaTeX & 曲线校验
+  → PUT /api/agent/jobs/:id（写回正确答案与订正过程，状态变为 ready）
 ```
 
 任务代理使用独立的 `AGENT_TOKEN`，不复用学生 Cookie。本地默认令牌是 `local`，只在本机地址生效。

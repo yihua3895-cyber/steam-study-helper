@@ -10,6 +10,19 @@ export function useAiJob(mistakeId: number | undefined, kind: AiJobKind) {
   const [busy, setBusy] = useState(false);
   const [pollTick, setPollTick] = useState(0);
 
+  const refresh = useCallback(async () => {
+    if (!mistakeId || !Number.isInteger(mistakeId)) return null;
+    try {
+      const r = await api<{ job: AiJob | null }>(`/jobs?mistake_id=${mistakeId}&kind=${kind}`);
+      setJob(r.job);
+      setError('');
+      return r.job;
+    } catch (e) {
+      setError((e as Error).message);
+      return null;
+    }
+  }, [mistakeId, kind]);
+
   useEffect(() => {
     setJob(null);
     setError('');
@@ -63,5 +76,5 @@ export function useAiJob(mistakeId: number | undefined, kind: AiJobKind) {
     [mistakeId, kind],
   );
 
-  return { job, error, busy, start };
+  return { job, error, busy, start, refresh, setJob };
 }

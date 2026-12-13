@@ -1,5 +1,5 @@
-import { error, json, readJson, requireUser, STATUSES, type Handler } from '../../../../server/lib';
-import { findOwnMistake, parseMistake, setKnowledgePoints } from '../../../../server/mistakes';
+import { ERROR_CAUSES, error, json, readJson, requireUser, STATUSES, str, type Handler } from '../../../../server/lib';
+import { findOwnMistake } from '../../../../server/mistakes';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
 const NOT_FOUND = '没有找到这道错题';
@@ -16,34 +16,37 @@ export const onRequestPut: Handler = async ({ request, env, data, params }) => {
   if (!(await findOwnMistake(env, user.id, id))) return error(NOT_FOUND, 404);
   const body = (await readJson<Record<string, unknown>>(request)) ?? {};
 
-  // 只改状态（详情页的快捷切换）
-  if (Object.keys(body).length === 1 && 'status' in body) {
+  const sets: string[] = [];
+  const args: (string | number)[] = [];
+
+  if ('status' in body) {
     if (!(STATUSES as readonly string[]).includes(body.status as string)) return error('状态不正确');
-    await env.DB.prepare("UPDATE mistakes SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?")
-      .bind(body.status as string, id, user.id)
-      .run();
-    return json({ item: await findOwnMistake(env, user.id, id) });
+    sets.push('status = ?');
+    args.push(body.status as string);
+  }
+  if ('stem' in body) {
+    sets.push('stem = ?');
+    args.push(str(body.stem, 5000).trim());
+  }
+  if ('error_causes' in body) {
+    const causes = Array.isArray(body.error_causes)
+      ? [...new Set(body.error_causes.filter((c): c is string => (ERROR_CAUSES as readonly string[]).includes(c as string)))]
+      : [];
+    sets.push('error_causes = ?');
+    args.push(JSON.stringify(causes));
+  }
+  if ('error_note' in body) {
+    sets.push('error_note = ?');
+    args.push(str(body.error_note, 1000).trim());
   }
 
-  const parsed = parseMistake(body);
-  await env.DB.prepare(
-    `UPDATE mistakes SET source=?, stem=?, my_answer=?, correct_answer=?, error_causes=?, error_note=?, correction=?, status=?,
-     updated_at=datetime('now') WHERE id = ? AND user_id = ?`,
-  )
-    .bind(
-      parsed.source,
-      parsed.stem,
-      parsed.my_answer,
-      parsed.correct_answer,
-      JSON.stringify(parsed.error_causes),
-      parsed.error_note,
-      parsed.correction,
-      parsed.status,
-      id,
-      user.id,
-    )
-    .run();
-  await setKnowledgePoints(env, id, parsed.kp_ids);
+  if (sets.length > 0) {
+    sets.push("updated_at = datetime('now')");
+    await env.DB.prepare(`UPDATE mistakes SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`)
+      .bind(...args, id, user.id)
+      .run();
+  }
+
   return json({ item: await findOwnMistake(env, user.id, id) });
 };
 
@@ -54,11 +57,14 @@ export const onRequestDelete: Handler = async ({ env, data, params }) => {
   const { results } = await env.DB.prepare('SELECT r2_key FROM mistake_images WHERE mistake_id = ? AND user_id = ?')
     .bind(id, user.id)
     .all<{ r2_key: string }>();
-  if (results.length) await env.FILES.delete(results.map((r) => r.r2_key));
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM ai_jobs WHERE mistake_id = ? AND user_id = ?').bind(id, user.id),
     env.DB.prepare('DELETE FROM mistake_images WHERE mistake_id = ?').bind(id),
     env.DB.prepare('DELETE FROM mistake_kps WHERE mistake_id = ?').bind(id),
     env.DB.prepare('DELETE FROM mistakes WHERE id = ? AND user_id = ?').bind(id, user.id),
   ]);
+  if (results.length) {
+    await env.FILES.delete(results.map((r) => r.r2_key)).catch((e) => console.error('R2 delete failed:', e));
+  }
   return json({ ok: true });
 };

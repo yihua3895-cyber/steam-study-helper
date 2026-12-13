@@ -1,6 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { api, formatDate, imageUrl, STATUS_LABEL, type KnowledgePoint, type Mistake, type Status } from '../api';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  api,
+  formatDate,
+  imageUrl,
+  PIPELINE_STATE_LABEL,
+  STATUS_LABEL,
+  type KnowledgePoint,
+  type Mistake,
+  type PipelineState,
+  type Status,
+} from '../api';
 import { MathText } from '../components/MathText';
 
 const TABS: { key: '' | Status; label: string }[] = [
@@ -9,6 +19,8 @@ const TABS: { key: '' | Status; label: string }[] = [
   { key: 'review', label: STATUS_LABEL.review },
   { key: 'corrected', label: STATUS_LABEL.corrected },
 ];
+
+const SHOW_PIPELINE_BADGE: ReadonlySet<PipelineState> = new Set(['transcribing', 'needs_review', 'solving', 'failed']);
 
 export function StatusBadge({ status }: { status: Status }) {
   return (
@@ -20,7 +32,12 @@ export function StatusBadge({ status }: { status: Status }) {
 }
 
 export function MistakeListPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialState = searchParams.get('state') === 'needs_review' ? 'needs_review' : '';
+  const importedCount = Number(searchParams.get('imported') || 0);
+
   const [status, setStatus] = useState<'' | Status>('');
+  const [stateFilter, setStateFilter] = useState<'' | 'needs_review'>(initialState);
   const [kp, setKp] = useState('');
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
@@ -38,22 +55,36 @@ export function MistakeListPage() {
     return () => clearTimeout(t);
   }, [q]);
 
-  useEffect(() => {
+  const fetchList = useCallback(async () => {
     const params = new URLSearchParams();
     if (status) params.set('status', status);
+    if (stateFilter) params.set('state', stateFilter);
     if (kp) params.set('kp', kp);
     if (query) params.set('q', query);
-    let cancelled = false;
-    api<{ items: Mistake[] }>(`/mistakes?${params}`).then(
-      (r) => !cancelled && (setItems(r.items), setErr('')),
-      (e) => !cancelled && setErr((e as Error).message),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [status, kp, query]);
+    try {
+      const r = await api<{ items: Mistake[] }>(`/mistakes?${params}`);
+      setItems(r.items);
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }, [status, stateFilter, kp, query]);
 
-  const filtered = Boolean(status || kp || query);
+  useEffect(() => {
+    void fetchList();
+  }, [fetchList]);
+
+  // 列表里有正在识别或解题的题目时，每 2.5 秒自动刷新状态
+  useEffect(() => {
+    const hasActive = (items ?? []).some(
+      (m) => m.pipeline_state === 'transcribing' || m.pipeline_state === 'solving',
+    );
+    if (!hasActive) return;
+    const t = window.setTimeout(() => void fetchList(), 2500);
+    return () => window.clearTimeout(t);
+  }, [items, fetchList]);
+
+  const filtered = Boolean(status || stateFilter || kp || query);
 
   return (
     <div className="container page">
@@ -62,18 +93,59 @@ export function MistakeListPage() {
           <h1 className="display-lg">错题本</h1>
           <p className="muted">{items ? `共 ${items.length} 道${filtered ? '符合条件的' : ''}错题` : '正在加载…'}</p>
         </div>
-        <Link to="/mistakes/new" className="btn btn-primary">
-          上传错题
-        </Link>
+        <div className="row">
+          <Link to="/papers/new" className="btn btn-secondary">
+            传整张试卷
+          </Link>
+          <Link to="/mistakes/new" className="btn btn-primary">
+            拍单题
+          </Link>
+        </div>
       </div>
+
+      {importedCount > 0 && (
+        <div className="banner-info row" style={{ marginBottom: 20 }}>
+          <span>
+            已从整卷导入 <strong>{importedCount}</strong> 道错题，Agent 正在后台识别题干。识别完成后可点「待核对」逐题确认。
+          </span>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="btn btn-text btn-sm"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.delete('imported');
+              setSearchParams(next, { replace: true });
+            }}
+          >
+            知道了
+          </button>
+        </div>
+      )}
 
       <div className="toolbar">
         <div className="tabs">
           {TABS.map((t) => (
-            <button key={t.key} className={`tab${status === t.key ? ' active' : ''}`} onClick={() => setStatus(t.key)}>
+            <button
+              key={t.key}
+              className={`tab${!stateFilter && status === t.key ? ' active' : ''}`}
+              onClick={() => {
+                setStateFilter('');
+                setStatus(t.key);
+              }}
+            >
               {t.label}
             </button>
           ))}
+          <button
+            className={`tab${stateFilter === 'needs_review' ? ' active' : ''}`}
+            onClick={() => {
+              setStatus('');
+              setStateFilter((prev) => (prev === 'needs_review' ? '' : 'needs_review'));
+            }}
+          >
+            待核对
+          </button>
         </div>
         <div className="filters">
           <select className="select" value={kp} onChange={(e) => setKp(e.target.value)} aria-label="按知识点筛选">
@@ -93,11 +165,16 @@ export function MistakeListPage() {
       {items && items.length === 0 && (
         <div className="empty-state">
           <h2 className="display-sm">{filtered ? '没有符合条件的错题' : '错题本还是空的'}</h2>
-          <p className="muted">{filtered ? '换个筛选条件试试。' : '把最近做错的一道题拍下来，从这里开始。'}</p>
+          <p className="muted">{filtered ? '换个筛选条件试试。' : '把最近做错的一道题或整张试卷拍下来，从这里开始。'}</p>
           {!filtered && (
-            <Link to="/mistakes/new" className="btn btn-primary">
-              上传第一道错题
-            </Link>
+            <div className="row" style={{ justifyContent: 'center' }}>
+              <Link to="/mistakes/new" className="btn btn-primary">
+                拍第一道错题
+              </Link>
+              <Link to="/papers/new" className="btn btn-secondary">
+                传整张试卷
+              </Link>
+            </div>
           )}
         </div>
       )}
@@ -116,10 +193,15 @@ export function MistakeListPage() {
               <div className="mistake-body">
                 <div className="row">
                   <StatusBadge status={m.status} />
+                  {SHOW_PIPELINE_BADGE.has(m.pipeline_state) && (
+                    <span className={`badge badge-state-${m.pipeline_state}`}>
+                      {PIPELINE_STATE_LABEL[m.pipeline_state]}
+                    </span>
+                  )}
                   <span className="spacer" />
                   <span className="caption">{formatDate(m.created_at)}</span>
                 </div>
-                <h3 className="title-md">{m.source || '未填写来源'}</h3>
+                <h3 className="title-md">{m.source || `错题 #${m.id}`}</h3>
                 {m.stem && <MathText text={m.stem} className="clamp-3 body-sm" />}
                 <div className="row" style={{ marginTop: 'auto' }}>
                   {m.error_causes.map((c) => (

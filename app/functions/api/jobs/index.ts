@@ -2,7 +2,7 @@ import { error, json, readJson, requireUser, type Handler } from '../../../serve
 import { createJob, jobView, latestJob, parseJobKind } from '../../../server/jobs';
 import { findOwnMistake } from '../../../server/mistakes';
 
-const JOB_NAME = { explain: '讲解', ocr: '识别' } as const;
+const JOB_NAME = { solve: '解题与讲解', transcribe: '识别' } as const;
 
 export const onRequestGet: Handler = async ({ request, env, data }) => {
   const user = requireUser(data);
@@ -24,9 +24,18 @@ export const onRequestPost: Handler = async ({ request, env, data }) => {
   if (!kind) return error('任务类型不正确');
   const mistake = await findOwnMistake(env, user.id, mistakeId);
   if (!mistake) return error('没有找到这道错题', 404);
-  if (kind === 'ocr' && mistake.image_ids.length === 0) return error('请先上传并保存题目照片');
+  if (kind === 'transcribe' && mistake.image_ids.length === 0) return error('请先上传并保存题目照片');
+  if (kind === 'solve' && !mistake.stem.trim()) return error('这道题还没有题干，请先识别或填写题干');
 
   const created = await createJob(env, user.id, mistakeId, kind);
   if (!created) return error(`创建${JOB_NAME[kind]}任务失败`, 500);
+
+  const nextState = kind === 'transcribe' ? 'transcribing' : 'solving';
+  await env.DB.prepare(
+    `UPDATE mistakes SET pipeline_state = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
+  )
+    .bind(nextState, mistakeId, user.id)
+    .run();
+
   return json({ job: jobView(created.job), created: created.created }, created.created ? 201 : 200);
 };

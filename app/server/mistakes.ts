@@ -1,5 +1,8 @@
 import { ERROR_CAUSES, STATUSES, str, type Env } from './lib';
 
+export const PIPELINE_STATES = ['manual', 'transcribing', 'needs_review', 'solving', 'ready', 'failed'] as const;
+export type PipelineState = (typeof PIPELINE_STATES)[number];
+
 export interface MistakeInput {
   source: string;
   stem: string;
@@ -22,8 +25,21 @@ export interface MistakeRow {
   error_note: string;
   correction: string;
   status: string;
+  pipeline_state: string;
+  ai_meta: string;
+  paper_candidate_id: number | null;
   created_at: string;
   updated_at: string;
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** 题目内容允许先留空：只拍照保存后，可以再用自动识别补全。 */
@@ -70,25 +86,36 @@ export async function setKnowledgePoints(env: Env, mistakeId: number, kpIds: num
   await env.DB.batch(stmts);
 }
 
-/** 给当前用户的错题附上知识点和图片 id。 */
+/** 给当前用户的错题附上知识点和图片 id；按每批 50 条分批查询，避免触发 D1 单句 100 绑定参数上限。 */
 export async function loadMistakes(env: Env, userId: number, rows: MistakeRow[]) {
   if (rows.length === 0) return [];
-  const ids = rows.map((r) => r.id);
-  const marks = ids.map(() => '?').join(',');
-  const [kps, imgs] = await env.DB.batch([
-    env.DB.prepare(
-      `SELECT mk.mistake_id, k.id, k.chapter, k.name FROM mistake_kps mk JOIN knowledge_points k ON k.id = mk.kp_id
-       WHERE mk.mistake_id IN (${marks}) ORDER BY k.id`,
-    ).bind(...ids),
-    env.DB.prepare(`SELECT id, mistake_id FROM mistake_images WHERE user_id = ? AND mistake_id IN (${marks}) ORDER BY id`).bind(
-      userId,
-      ...ids,
-    ),
-  ]);
-  const kpRows = kps.results as { mistake_id: number; id: number; chapter: string; name: string }[];
-  const imgRows = imgs.results as { id: number; mistake_id: number }[];
+  const kpRows: { mistake_id: number; id: number; chapter: string; name: string }[] = [];
+  const imgRows: { id: number; mistake_id: number }[] = [];
+  const CHUNK_SIZE = 50;
+
+  for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+    const ids = rows.slice(i, i + CHUNK_SIZE).map((r) => r.id);
+    const marks = ids.map(() => '?').join(',');
+    const [kps, imgs] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT mk.mistake_id, k.id, k.chapter, k.name FROM mistake_kps mk JOIN knowledge_points k ON k.id = mk.kp_id
+         WHERE mk.mistake_id IN (${marks}) ORDER BY k.id`,
+      ).bind(...ids),
+      env.DB.prepare(`SELECT id, mistake_id FROM mistake_images WHERE user_id = ? AND mistake_id IN (${marks}) ORDER BY id`).bind(
+        userId,
+        ...ids,
+      ),
+    ]);
+    kpRows.push(...(kps.results as typeof kpRows));
+    imgRows.push(...(imgs.results as typeof imgRows));
+  }
+
   return rows.map((r) => ({
     ...r,
+    pipeline_state: (PIPELINE_STATES as readonly string[]).includes(r.pipeline_state)
+      ? (r.pipeline_state as PipelineState)
+      : 'manual',
+    ai_meta: parseJsonObject(r.ai_meta),
     error_causes: JSON.parse(r.error_causes || '[]') as string[],
     knowledge_points: kpRows.filter((k) => k.mistake_id === r.id).map(({ id, chapter, name }) => ({ id, chapter, name })),
     image_ids: imgRows.filter((i) => i.mistake_id === r.id).map((i) => i.id),

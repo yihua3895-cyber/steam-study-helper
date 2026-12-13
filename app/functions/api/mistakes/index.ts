@@ -1,5 +1,12 @@
 import { json, readJson, requireUser, STATUSES, type Handler } from '../../../server/lib';
-import { findOwnMistake, loadMistakes, parseMistake, setKnowledgePoints, type MistakeRow } from '../../../server/mistakes';
+import {
+  findOwnMistake,
+  loadMistakes,
+  parseMistake,
+  PIPELINE_STATES,
+  setKnowledgePoints,
+  type MistakeRow,
+} from '../../../server/mistakes';
 
 export const onRequestGet: Handler = async ({ request, env, data }) => {
   const user = requireUser(data);
@@ -11,6 +18,11 @@ export const onRequestGet: Handler = async ({ request, env, data }) => {
   if (status && (STATUSES as readonly string[]).includes(status)) {
     where.push('m.status = ?');
     args.push(status);
+  }
+  const state = url.searchParams.get('state');
+  if (state && (PIPELINE_STATES as readonly string[]).includes(state)) {
+    where.push('m.pipeline_state = ?');
+    args.push(state);
   }
   const kp = Number(url.searchParams.get('kp'));
   if (Number.isInteger(kp) && kp > 0) {

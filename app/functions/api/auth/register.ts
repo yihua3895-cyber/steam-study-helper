@@ -11,10 +11,16 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const exists = await env.DB.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first();
   if (exists) return error('这个用户名已被注册');
 
-  const res = await env.DB.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
-    .bind(username, await hashPassword(password))
-    .run();
-  const id = res.meta.last_row_id;
+  let id: number;
+  try {
+    const res = await env.DB.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
+      .bind(username, await hashPassword(password))
+      .run();
+    id = res.meta.last_row_id;
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) return error('这个用户名已被注册');
+    throw e;
+  }
   await env.DB.prepare('INSERT INTO profiles (user_id, nickname) VALUES (?, ?)').bind(id, nickname || username).run();
 
   const cookie = await startSession(env, id, request);
