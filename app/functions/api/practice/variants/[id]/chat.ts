@@ -156,10 +156,26 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
     .filter(Boolean)
     .join('\n\n');
 
+  // 把历史对话整理进上下文，避免纯文本 assistant 轮次干扰模型的 JSON 输出格式
+  const transcriptText =
+    priorTurns.length > 0
+      ? priorTurns
+          .map((t) => `${t.role === 'user' ? '学生' : 'AI 考官'}：${t.content}`)
+          .join('\n')
+      : '';
+
   const messages: ChatMessage[] = [
     { role: 'system', content: `${systemPrompt}\n\n【题目与评分依据】\n${contextBlock}` },
-    ...priorTurns.map((t) => ({ role: t.role, content: t.content })),
-    { role: 'user', content: userMessage },
+    {
+      role: 'user',
+      content: [
+        transcriptText ? `【此前对话记录】\n${transcriptText}` : '',
+        `【学生本轮最新思路】\n${userMessage}`,
+        '请严格按要求只输出一个合法 JSON 对象（LaTeX 反斜杠请正确双写转义，例如 \\\\in）。',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
   ];
 
   let judged: IdeaJudgeResult | null = null;

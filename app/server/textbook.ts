@@ -73,6 +73,24 @@ export async function getTextbookForKps(env: Env, kpIds: number[]): Promise<Text
   return merged.slice(0, 8);
 }
 
+const MATH_HINTS = [
+  '空集', '子集', '互异性', '集合', '充分', '必要', '充要', '韦达', '判别式',
+  '根的分布', '分式', '绝对值', '基本不等式', '均值', '对勾函数', '分数指数',
+  '换底', '对数', '幂函数', '指数函数', '定义域', '单调', '奇偶', '零点', '二分法', '反函数',
+];
+
+function extractSearchTerms(q: string): string[] {
+  const cleaned = q.replace(/[？?！!。，,、；;：:（）()【】[\]「」"'`]/g, ' ').trim();
+  const terms: string[] = [];
+  for (const kw of MATH_HINTS) {
+    if (cleaned.includes(kw)) terms.push(kw);
+  }
+  if (terms.length > 0) return terms.slice(0, 4);
+  const parts = cleaned.split(/\s+/).filter((p) => p.length >= 2 && p.length <= 16);
+  if (parts.length > 0) return parts.slice(0, 3);
+  return cleaned ? [cleaned.slice(0, 16)] : [];
+}
+
 export async function searchTextbook(
   env: Env,
   opts: { q?: string; book?: string; sectionCode?: string; kpId?: number; limit?: number } = {},
@@ -85,12 +103,13 @@ export async function searchTextbook(
   }
 
   if (q) {
-    // 优先尝试 FTS5，再以 LIKE 兜底保证中文子串 100% 命中
-    const safeFts = q.replace(/["'*^():-]/g, ' ').trim();
+    const terms = extractSearchTerms(q);
     const collected: TextbookEntry[] = [];
     const seen = new Set<number>();
 
-    if (safeFts) {
+    // 1) FTS5 精确检索（过滤中英文标点，避免语法报错）
+    const safeFts = q.replace(/["'*^():\-？?！!。，,、；;（）【】「」]/g, ' ').trim();
+    if (safeFts && safeFts.length <= 40) {
       try {
         const ftsRes = await env.DB.prepare(
           `SELECT t.id, t.book, t.chapter_code, t.chapter_name, t.section_code, t.section_name, t.kp_id,
@@ -107,22 +126,28 @@ export async function searchTextbook(
           collected.push(r);
         }
       } catch {
-        // FTS 语法不匹配时平滑回落到 LIKE
+        // FTS 语法不匹配时平滑回落到 instr 检索
       }
     }
 
-    if (collected.length < limit) {
-      const like = `%${q.replace(/[%_]/g, '')}%`;
-      const likeRes = await env.DB.prepare(
+    // 2) 使用 SQLite instr() 替代 LIKE（无 D1 50 字节长度限制，且支持自然语言问句中的关键词召回）
+    for (const term of terms) {
+      if (collected.length >= limit) break;
+      const needle = term.toLowerCase();
+      const res = await env.DB.prepare(
         `SELECT id, book, chapter_code, chapter_name, section_code, section_name, kp_id,
                 entry_type, title, content, page_ref, scope_guard, sort_order
          FROM textbook_entries
-         WHERE title LIKE ? OR content LIKE ? OR section_name LIKE ? OR chapter_name LIKE ? OR scope_guard LIKE ?
+         WHERE instr(lower(title), ?) > 0
+            OR instr(lower(content), ?) > 0
+            OR instr(lower(section_name), ?) > 0
+            OR instr(lower(chapter_name), ?) > 0
+            OR instr(lower(scope_guard), ?) > 0
          ORDER BY sort_order, id LIMIT ?`,
       )
-        .bind(like, like, like, like, like, limit)
+        .bind(needle, needle, needle, needle, needle, limit)
         .all<TextbookEntry>();
-      for (const r of likeRes.results) {
+      for (const r of res.results) {
         if (!seen.has(r.id) && collected.length < limit) {
           seen.add(r.id);
           collected.push(r);

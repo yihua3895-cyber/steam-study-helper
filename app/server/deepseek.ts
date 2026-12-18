@@ -65,7 +65,14 @@ export async function callLlmJson<T>(
   if (start < 0 || end <= start) {
     throw new Error('模型未返回有效 JSON 对象');
   }
-  return JSON.parse(raw.slice(start, end + 1)) as T;
+  const slice = raw.slice(start, end + 1);
+  try {
+    return JSON.parse(slice) as T;
+  } catch {
+    // 模型偶尔在 JSON 字符串内输出未双写反斜杠的 LaTeX（如 \frac、\in、\le），自动补转义后再解析
+    const repaired = slice.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    return JSON.parse(repaired) as T;
+  }
 }
 
 /** 将 DeepSeek/OpenAI SSE 流透传为轻量化前端 SSE（data: {"delta":"..."} / {"done":true}）。 */
