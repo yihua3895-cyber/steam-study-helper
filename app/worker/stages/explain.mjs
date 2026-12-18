@@ -1,4 +1,5 @@
 import { chatJson } from '../llm/gemini.mjs';
+import { formatLearnerProfilePrompt } from './variant.mjs';
 
 const stripBold = (s) => (typeof s === 'string' ? s.replace(/\*\*/g, '').trim() : '');
 
@@ -141,6 +142,8 @@ export function normalizeExplainPage(raw, mistake, fallbackAnswer = '') {
     type,
     topic: typeof raw.topic === 'string' ? stripBold(raw.topic) : knowledgePointText(mistake),
     summary: typeof raw.summary === 'string' ? stripBold(raw.summary) : '',
+    diagnosis: typeof raw.diagnosis === 'string' ? stripBold(raw.diagnosis) : '',
+    textbook_ref: typeof raw.textbook_ref === 'string' ? stripBold(raw.textbook_ref) : '',
     stem: typeof raw.stem === 'string' && raw.stem.trim() ? stripBold(raw.stem) : mistake.stem || '',
     ans: typeof raw.ans === 'string' && raw.ans.trim() ? stripBold(raw.ans) : fallbackAnswer || mistake.correct_answer || '',
     steps,
@@ -149,16 +152,19 @@ export function normalizeExplainPage(raw, mistake, fallbackAnswer = '') {
   };
 }
 
-export async function runExplain(ctx, { mistake, solveResult, previousIssues }) {
+export async function runExplain(ctx, { mistake, solveResult, learnerContext, previousIssues }) {
+  const profilePrompt = formatLearnerProfilePrompt(learnerContext);
   const userLines = [
     `题目来源：${mistake.source || '未填写'}`,
     `题干：${mistake.stem}`,
+    mistake.my_answer ? `学生原错解（请做 Dual-Loop 错解先诊）：${mistake.my_answer}` : '',
     `已验算最终答案：${solveResult.final_answer}`,
     `已验算解答步骤：\n${solveResult.correction}`,
     `学生错因：${(mistake.error_causes ?? []).join('、') || '未填写'}`,
     `卡点说明：${mistake.error_note || '未填写'}`,
     `知识点：${knowledgePointText(mistake) || '未填写'}`,
-  ];
+    profilePrompt,
+  ].filter(Boolean);
 
   if (previousIssues && previousIssues.length > 0) {
     userLines.push(`上一次生成的讲解页未通过自动校验，请修正以下问题：\n- ${previousIssues.join('\n- ')}`);
@@ -171,12 +177,14 @@ export async function runExplain(ctx, { mistake, solveResult, previousIssues }) 
       {
         role: 'system',
         content: [
-          '你是高中数学单题互动讲解网页的内容生成器（遵循 exam-explainer 标准）。',
-          '请严格基于已验算的答案与解答步骤来组织讲解，不要改动最终结论，也不要使用 Markdown 加粗符号 **。',
+          '你是严格遵循上海教育出版社《普通高中教科书·数学》（2020 版）的单题互动讲解网页内容生成器（遵循 exam-explainer 标准）。',
+          '请严格基于已验算的答案与解答步骤来组织讲解，不要改动最终结论，严禁超纲（高一上禁止求导），不要使用 Markdown 加粗符号 **。',
           '只输出一个 JSON 对象，不要输出任何额外文字。字段如下：',
           '- title: 题目简洁标题（优先使用题目来源或核心考点）',
           '- type: "choice" | "fill" | "solve"',
           '- topic: 考点短语',
+          '- textbook_ref: 对应的沪教版教材出处（如 "沪教版《必修第一册》2.2 节"）',
+          '- diagnosis: Dual-Loop 错解诊断（若学生提供了原错解或卡点，精准指出他在哪一步走偏、为什么会产生这个错觉，≤90字；若无则留空字符串）',
           '- summary: 一句话点出学生卡点与解题主线（不超过 50 字）',
           '- stem: 整理后的完整题干，公式用 $...$',
           '- ans: 最终答案（公式用 $...$；注意不要在中间步骤提前泄露完整最终答案）',

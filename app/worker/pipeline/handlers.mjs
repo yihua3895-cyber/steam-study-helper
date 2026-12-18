@@ -1,11 +1,20 @@
 import { config } from '../config.mjs';
-import { mockSegment, mockSolve, mockTranscribe } from '../mock/index.mjs';
+import {
+  mockConsolidateMemory,
+  mockExplainVariant,
+  mockGenerateVariant,
+  mockSegment,
+  mockSolve,
+  mockTranscribe,
+} from '../mock/index.mjs';
 import { runExplain } from '../stages/explain.mjs';
+import { runConsolidateMemory } from '../stages/memory.mjs';
 import { normalizeImage } from '../stages/preprocess.mjs';
 import { runSegmentPage } from '../stages/segment.mjs';
 import { runSolve } from '../stages/solve.mjs';
 import { runTranscribe } from '../stages/transcribe.mjs';
 import { validateExplainPage } from '../stages/validate.mjs';
+import { runExplainVariant, runGenerateVariant } from '../stages/variant.mjs';
 import { runStage, ValidationError } from './run-stage.mjs';
 
 function createUsageTracker() {
@@ -75,7 +84,12 @@ export async function handleSolve(baseCtx) {
   const solveResult = await runStage(
     ctx,
     { name: 'solve', progress: 20, retries: 2 },
-    async (stageCtx, { previousIssues }) => runSolve(stageCtx, { mistake, previousIssues }),
+    async (stageCtx, { previousIssues }) =>
+      runSolve(stageCtx, {
+        mistake,
+        knowledgePoints: ctx.job.knowledge_points ?? [],
+        previousIssues,
+      }),
   );
 
   let finalPage = null;
@@ -90,7 +104,12 @@ export async function handleSolve(baseCtx) {
       ctx,
       { name: 'explain', progress: 60, retries: maxExplainRetries },
       async (stageCtx, { previousIssues }) => {
-        const page = await runExplain(stageCtx, { mistake, solveResult, previousIssues });
+        const page = await runExplain(stageCtx, {
+          mistake,
+          solveResult,
+          learnerContext: ctx.job.learner_context,
+          previousIssues,
+        });
         lastPage = page;
         await ctx.transport.reportProgress(ctx.job.id, { stage: 'validate', progress: 85 });
         const validation = validateExplainPage(page);
@@ -128,6 +147,8 @@ export async function handleSolve(baseCtx) {
     outputs: {
       final_answer: solveResult.final_answer,
       correction: solveResult.correction,
+      kp_ids: solveResult.kp_ids,
+      suggested_error_causes: solveResult.suggested_error_causes,
       meta,
     },
   };
@@ -169,10 +190,78 @@ export async function handleSegment(baseCtx) {
   };
 }
 
+export async function handleGenerateVariant(baseCtx) {
+  if (config.IS_MOCK) return mockGenerateVariant(baseCtx);
+
+  const tracker = createUsageTracker();
+  const ctx = { ...baseCtx, recordUsage: tracker.record };
+  const kp = ctx.job.knowledge_point;
+  if (!kp) throw new Error('变式生成任务缺少关联知识点');
+
+  const variant = await runStage(
+    ctx,
+    { name: 'generate_variant', progress: 35, retries: 1 },
+    async (stageCtx) =>
+      runGenerateVariant(stageCtx, {
+        knowledgePoint: kp,
+        mistake: ctx.job.mistake,
+        learnerContext: ctx.job.learner_context,
+        variantRequest: ctx.job.variant_request,
+      }),
+  );
+
+  return { result: JSON.stringify(variant) };
+}
+
+export async function handleExplainVariant(baseCtx) {
+  if (config.IS_MOCK) return mockExplainVariant(baseCtx);
+
+  const tracker = createUsageTracker();
+  const ctx = { ...baseCtx, recordUsage: tracker.record };
+  const variant = ctx.job.variant;
+  if (!variant) throw new Error('变式视频讲解任务缺少变式题数据');
+
+  const page = await runStage(
+    ctx,
+    { name: 'explain_variant', progress: 45, retries: 1 },
+    async (stageCtx) =>
+      runExplainVariant(stageCtx, {
+        variant,
+        knowledgePoint: ctx.job.knowledge_point,
+        learnerContext: ctx.job.learner_context,
+      }),
+  );
+
+  return { result: JSON.stringify(page) };
+}
+
+export async function handleConsolidateMemory(baseCtx) {
+  if (config.IS_MOCK) return mockConsolidateMemory(baseCtx);
+
+  const tracker = createUsageTracker();
+  const ctx = { ...baseCtx, recordUsage: tracker.record };
+  const result = await runStage(
+    ctx,
+    { name: 'consolidate_memory', progress: 45, retries: 1 },
+    async (stageCtx) =>
+      runConsolidateMemory(stageCtx, {
+        existingFacts: ctx.job.existing_facts ?? [],
+        currentSynthesis: ctx.job.current_synthesis ?? null,
+        recentMistakes: ctx.job.recent_mistakes ?? [],
+        recentAttempts: ctx.job.recent_attempts ?? [],
+        knowledgePoints: ctx.job.knowledge_points ?? [],
+      }),
+  );
+  return { result: JSON.stringify(result) };
+}
+
 export const HANDLERS = {
   transcribe: handleTranscribe,
   ocr: handleTranscribe,
   solve: handleSolve,
   explain: handleSolve,
   segment: handleSegment,
+  generate_variant: handleGenerateVariant,
+  explain_variant: handleExplainVariant,
+  consolidate_memory: handleConsolidateMemory,
 };

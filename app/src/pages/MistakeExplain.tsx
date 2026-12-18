@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, parseExplainPage, type Mistake } from '../api';
+import { useAskAi } from '../askAiContext';
+import { AskAiSidebar } from '../components/AskAiSidebar';
 import { ExplainVideoPlayer } from '../components/ExplainVideoPlayer';
 import { MathText } from '../components/MathText';
 import { STAGE_LABEL } from '../components/PipelinePanel';
@@ -29,15 +31,23 @@ export function MistakeExplainPage() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [stepIndex, setStepIndex] = useState(0);
   const [revealAll, setRevealAll] = useState(false);
+  const { isOpen, toggle, setPageContext, askAbout } = useAskAi();
   const { job, error: jobErr, busy, start } = useAiJob(Number.isInteger(mistakeId) ? mistakeId : undefined, 'solve');
 
   useEffect(() => {
     if (!Number.isInteger(mistakeId)) return;
     api<{ item: Mistake }>(`/mistakes/${mistakeId}`).then(
-      (r) => setMistake(r.item),
+      (r) => {
+        setMistake(r.item);
+        setPageContext({
+          pageTitle: `互动讲解：${r.item.source || `错题 #${r.item.id}`}`,
+          mistakeId: r.item.id,
+          kpId: r.item.knowledge_points[0]?.id ?? null,
+        });
+      },
       (e) => setErr((e as Error).message),
     );
-  }, [mistakeId]);
+  }, [mistakeId, setPageContext]);
 
   const pageData = useMemo(() => (job?.status === 'done' ? parseExplainPage(job.result) : null), [job]);
 
@@ -71,6 +81,13 @@ export function MistakeExplainPage() {
             steam学习助手 · 单题讲解
           </Link>
           <div className="ex-nav-right">
+            <button
+              type="button"
+              className={`ask-ai-trigger${isOpen ? ' active' : ''}`}
+              onClick={toggle}
+            >
+              ✦ 问问 AI
+            </button>
             <Link to={`/mistakes/${mistakeId}`} className="ex-btn ex-btn-secondary">
               返回错题详情
             </Link>
@@ -161,6 +178,17 @@ export function MistakeExplainPage() {
                   )}
 
                   <div className="ex-panel">
+                    {pageData.textbook_ref && (
+                      <div className="caption" style={{ color: '#1f6b5d', fontWeight: 600 }}>
+                        教材依据：{pageData.textbook_ref}
+                      </div>
+                    )}
+                    {pageData.diagnosis && (
+                      <div className="ex-stem-box" style={{ borderLeft: '3px solid var(--primary)' }}>
+                        <div className="ex-label">你的错解诊断（Dual-Loop）</div>
+                        <MathText text={pageData.diagnosis} />
+                      </div>
+                    )}
                     {(pageData.stem || mistake?.stem) && (
                       <div className="ex-stem-box">
                         <div className="ex-label">原题题干</div>
@@ -172,22 +200,41 @@ export function MistakeExplainPage() {
                       {pageData.steps.map((s, idx) => {
                         const active = idx === stepIndex;
                         return (
-                          <button
-                            type="button"
+                          <div
                             key={idx}
+                            role="button"
+                            tabIndex={0}
                             className={`ex-step${active ? ' active' : ''}`}
                             onClick={() => setStepIndex(idx)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') setStepIndex(idx);
+                            }}
                           >
-                            <div className="ex-step-head">
-                              <span className="ex-step-num">{idx + 1}</span>
-                              <span>{s.t}</span>
+                            <div className="ex-step-head" style={{ justifyContent: 'space-between', width: '100%' }}>
+                              <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                                <span className="ex-step-num">{idx + 1}</span>
+                                <span>{s.t}</span>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-text btn-sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  askAbout(`我在第 ${idx + 1} 步「${s.t}」这里有点卡住了，能再通俗解释一下为什么吗？`, {
+                                    stepTitle: s.t,
+                                    stepDetail: s.d,
+                                  });
+                                }}
+                              >
+                                ✦ 问这一步
+                              </button>
                             </div>
                             {active && (
                               <div className="ex-step-body">
                                 <MathText text={s.d} />
                               </div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -242,6 +289,7 @@ export function MistakeExplainPage() {
           </footer>
         </>
       )}
+      <AskAiSidebar />
     </div>
   );
 }

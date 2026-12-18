@@ -25,39 +25,61 @@ function extractText(rawContent) {
   return typeof rawContent === 'string' ? rawContent : '';
 }
 
+function hasVisionImage(messages) {
+  return Array.isArray(messages) && messages.some(
+    (m) => Array.isArray(m?.content) && m.content.some((p) => p?.type === 'image_url'),
+  );
+}
+
 export async function chatCompletion({
-  model = config.GEMINI_MODEL,
+  model,
   messages,
   temperature = 0.2,
   maxTokens = 4096,
   reasoningEffort,
   tools,
   responseFormat,
-  baseUrl = config.GEMINI_BASE_URL,
-  apiKey = config.GEMINI_API_KEY,
+  baseUrl,
+  apiKey,
   timeoutMs = config.AI_TIMEOUT_MS,
 }) {
-  if (!apiKey) throw new Error('未配置 GEMINI_API_KEY');
+  const needsVision = hasVisionImage(messages);
+  const resolvedBaseUrl = (baseUrl || (needsVision ? config.VISION_BASE_URL : config.LLM_BASE_URL)).replace(/\/$/, '');
+  const resolvedModel = model || (needsVision ? config.VISION_MODEL : config.LLM_MODEL);
+  const resolvedApiKey = apiKey || (needsVision ? config.VISION_API_KEY : config.LLM_API_KEY);
 
-  let useResponseFormat = Boolean(responseFormat);
+  if (needsVision && (!resolvedApiKey || /deepseek\.com/i.test(resolvedBaseUrl))) {
+    throw new Error(
+      '当前文本模型（DeepSeek）不支持图片输入，请在 app/.dev.vars 中额外配置视觉模型（VISION_API_KEY / VISION_BASE_URL / VISION_MODEL，如通义千问 VL 或 Gemini），或直接手动输入题干。',
+    );
+  }
+  if (!resolvedApiKey) throw new Error('未配置模型 API Key（DEEPSEEK_API_KEY / LLM_API_KEY / GEMINI_API_KEY）');
+
+  const isDeepSeek = /deepseek\.com/i.test(resolvedBaseUrl);
+  const normalizedResponseFormat =
+    responseFormat && isDeepSeek && responseFormat.type === 'json_schema'
+      ? { type: 'json_object' }
+      : responseFormat;
+
+  let useResponseFormat = Boolean(normalizedResponseFormat);
 
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     const payload = {
-      model,
+      model: resolvedModel,
       messages,
       temperature,
       max_tokens: maxTokens,
     };
-    if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
+    if (reasoningEffort && !isDeepSeek) payload.reasoning_effort = reasoningEffort;
     if (tools && tools.length > 0) payload.tools = tools;
-    if (useResponseFormat && responseFormat) payload.response_format = responseFormat;
+    if (useResponseFormat && normalizedResponseFormat) payload.response_format = normalizedResponseFormat;
 
     let response;
     try {
-      response = await fetch(`${baseUrl}/chat/completions`, {
+      response = await fetch(`${resolvedBaseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${apiKey}`,
+          authorization: `Bearer ${resolvedApiKey}`,
           'content-type': 'application/json',
         },
         body: JSON.stringify(payload),

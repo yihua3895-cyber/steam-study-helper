@@ -2,7 +2,16 @@ import type { Env } from './lib';
 
 export const JOB_STATUSES = ['pending', 'processing', 'done', 'failed'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
-export const JOB_KINDS = ['transcribe', 'solve', 'segment', 'ocr', 'explain'] as const;
+export const JOB_KINDS = [
+  'transcribe',
+  'solve',
+  'segment',
+  'ocr',
+  'explain',
+  'generate_variant',
+  'explain_variant',
+  'consolidate_memory',
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export type UserJobKind = 'transcribe' | 'solve';
 
@@ -22,6 +31,8 @@ export interface AiJob {
   user_id: number;
   mistake_id: number | null;
   paper_id: number | null;
+  kp_id: number | null;
+  variant_id: number | null;
   kind: string;
   status: JobStatus;
   stage: string;
@@ -40,6 +51,8 @@ export interface JobView {
   id: number;
   mistake_id: number | null;
   paper_id: number | null;
+  kp_id: number | null;
+  variant_id: number | null;
   kind: string;
   status: JobStatus;
   stage: string;
@@ -52,13 +65,15 @@ export interface JobView {
   updated_at: string;
 }
 
-const JOB_FIELDS = `id, user_id, mistake_id, paper_id, kind, status, stage, progress, attempts, stage_log, result, error, claimed_at, finished_at, created_at, updated_at`;
+const JOB_FIELDS = `id, user_id, mistake_id, paper_id, kp_id, variant_id, kind, status, stage, progress, attempts, stage_log, result, error, claimed_at, finished_at, created_at, updated_at`;
 
 export function jobView(job: AiJob): JobView {
   return {
     id: job.id,
     mistake_id: job.mistake_id,
     paper_id: job.paper_id,
+    kp_id: job.kp_id ?? null,
+    variant_id: job.variant_id ?? null,
     kind: job.kind,
     status: job.status,
     stage: job.stage ?? '',
