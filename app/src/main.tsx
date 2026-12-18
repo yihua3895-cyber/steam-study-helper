@@ -8,6 +8,7 @@ import 'katex/dist/katex.min.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import { AuthProvider, useAuth } from './auth';
+import { AskAiProvider } from './askAiContext';
 import { AppLayout } from './components/Layout';
 import { LoginPage } from './pages/Login';
 import { MistakeListPage } from './pages/MistakeList';
@@ -17,6 +18,8 @@ import { MistakeExplainPage } from './pages/MistakeExplain';
 import { PaperNewPage } from './pages/PaperNew';
 import { PaperSelectPage } from './pages/PaperSelect';
 import { ProfilePage } from './pages/Profile';
+import { LearningArchivePage } from './pages/LearningArchive';
+import { PracticeListPage, PracticeSessionPage } from './pages/PracticeSession';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -37,6 +40,9 @@ function App() {
           </RequireAuth>
         }
       >
+        <Route path="/archive" element={<LearningArchivePage />} />
+        <Route path="/practice" element={<PracticeListPage />} />
+        <Route path="/practice/:id" element={<PracticeSessionPage />} />
         <Route path="/mistakes" element={<MistakeListPage />} />
         <Route path="/mistakes/new" element={<MistakeFormPage />} />
         <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
@@ -62,7 +68,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        <AskAiProvider>
+          <App />
+        </AskAiProvider>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,

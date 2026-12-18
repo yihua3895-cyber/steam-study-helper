@@ -39,6 +39,14 @@ const SOLVE_SCHEMA = {
           },
         },
         confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        kp_ids: {
+          type: 'array',
+          items: { type: 'integer' },
+        },
+        suggested_error_causes: {
+          type: 'array',
+          items: { type: 'string', enum: ['概念不清', '审题错误', '方法不会', '计算错误', '粗心'] },
+        },
       },
       required: ['final_answer', 'steps', 'checks', 'confidence'],
       additionalProperties: false,
@@ -72,13 +80,18 @@ function normalizeAnswerForCompare(s) {
     .toLowerCase();
 }
 
-export async function runSolve(ctx, { mistake, previousIssues }) {
+export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIssues }) {
+  const kpListText =
+    Array.isArray(knowledgePoints) && knowledgePoints.length > 0
+      ? `可选知识点列表（格式 id: 章节 · 名称）：\n${knowledgePoints.map((k) => `${k.id}: ${k.chapter} · ${k.name}`).join('\n')}`
+      : '';
   const userLines = [
     `题干：${mistake.stem}`,
     mistake.source ? `题目来源：${mistake.source}` : '',
     mistake.my_answer ? `学生原答案：${mistake.my_answer}` : '',
     mistake.error_causes?.length ? `错因：${mistake.error_causes.join('、')}` : '',
     mistake.error_note ? `卡点说明：${mistake.error_note}` : '',
+    kpListText,
   ].filter(Boolean);
 
   if (previousIssues && previousIssues.length > 0) {
@@ -136,7 +149,7 @@ export async function runSolve(ctx, { mistake, previousIssues }) {
   messages.push({
     role: 'user',
     content:
-      '请把你刚才验算后的完整解答整理成规定 JSON 对象输出：包含 final_answer（公式用 $...$）、steps（每步 { title, detail }，不要用 **）、checks（验算记录数组 { claim, result, ok }）和 confidence（high/medium/low）。',
+      '请把你刚才验算后的完整解答整理成规定 JSON 对象输出：包含 final_answer（公式用 $...$）、steps（每步 { title, detail }，不要用 **）、checks（验算记录数组 { claim, result, ok }）、confidence（high/medium/low），以及从可选知识点列表中匹配出的 1~2 个 kp_ids，和根据学生原答案/卡点推断的 1~2 个 suggested_error_causes（可选值：概念不清/审题错误/方法不会/计算错误/粗心）。',
   });
 
   const { data, usage } = await chatJson({
@@ -219,6 +232,15 @@ export async function runSolve(ctx, { mistake, previousIssues }) {
     }
   }
 
+  const validKpIdSet = new Set(knowledgePoints.map((k) => k.id));
+  const kpIds = Array.isArray(data?.kp_ids)
+    ? [...new Set(data.kp_ids.map(Number).filter((n) => validKpIdSet.has(n)))].slice(0, 3)
+    : [];
+  const allowedCauses = new Set(['概念不清', '审题错误', '方法不会', '计算错误', '粗心']);
+  const suggestedErrorCauses = Array.isArray(data?.suggested_error_causes)
+    ? [...new Set(data.suggested_error_causes.filter((c) => allowedCauses.has(c)))].slice(0, 2)
+    : [];
+
   return {
     final_answer: finalAnswer,
     steps,
@@ -226,5 +248,7 @@ export async function runSolve(ctx, { mistake, previousIssues }) {
     checks,
     confidence,
     answer_conflict: answerConflict,
+    kp_ids: kpIds,
+    suggested_error_causes: suggestedErrorCauses,
   };
 }

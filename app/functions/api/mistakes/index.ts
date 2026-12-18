@@ -7,6 +7,8 @@ import {
   setKnowledgePoints,
   type MistakeRow,
 } from '../../../server/mistakes';
+import { ensureLearningOnMistake } from '../../../server/archive';
+import { bumpPendingL1AndMaybeConsolidate } from '../../../server/memory';
 
 export const onRequestGet: Handler = async ({ request, env, data }) => {
   const user = requireUser(data);
@@ -63,7 +65,9 @@ export const onRequestPost: Handler = async ({ request, env, data }) => {
       parsed.status,
     )
     .run();
-  const id = res.meta.last_row_id;
+  const id = Number(res.meta.last_row_id);
   await setKnowledgePoints(env, id, parsed.kp_ids);
+  await ensureLearningOnMistake(env, user.id, id, parsed.kp_ids, parsed.source);
+  await bumpPendingL1AndMaybeConsolidate(env, user.id);
   return json({ item: await findOwnMistake(env, user.id, id) }, 201);
 };

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useAskAi } from '../askAiContext';
 import { useAuth } from '../auth';
+import { AskAiSidebar } from './AskAiSidebar';
 
 export function Wordmark() {
   return (
@@ -17,7 +19,7 @@ export function Footer() {
       <div className="container">
         <Wordmark />
         <div className="stack" style={{ gap: 4 }}>
-          <span>错题本 · 个人资料 · 本地试点版 v0.1</span>
+          <span>学习档案 · 错题本 · 个性化变式练习</span>
           <span style={{ color: 'var(--muted-soft)' }}>原卷与错题图片默认仅自己可见</span>
         </div>
       </div>
@@ -27,6 +29,7 @@ export function Footer() {
 
 export function AppLayout() {
   const { user, logout } = useAuth();
+  const { isOpen, toggle } = useAskAi();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
@@ -42,6 +45,9 @@ export function AppLayout() {
             {open ? '关闭' : '菜单'}
           </button>
           <nav className="nav-links">
+            <NavLink to="/archive" className="nav-link" onClick={close}>
+              学习档案
+            </NavLink>
             <NavLink to="/mistakes" end className="nav-link" onClick={close}>
               错题本
             </NavLink>
@@ -57,6 +63,14 @@ export function AppLayout() {
           </nav>
           <div className="spacer" />
           <div className="row nav-right">
+            <button
+              type="button"
+              className={`ask-ai-trigger${isOpen ? ' active' : ''}`}
+              onClick={toggle}
+              title="打开/收起问问 AI 侧边提问框 (Ctrl+K)"
+            >
+              <span>✦ 问问 AI</span>
+            </button>
             <span className="nav-user">{user?.nickname}</span>
             <button
               className="btn btn-text"
@@ -74,6 +88,7 @@ export function AppLayout() {
         <Outlet />
       </main>
       <Footer />
+      <AskAiSidebar />
     </>
   );
 }

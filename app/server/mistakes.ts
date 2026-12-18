@@ -65,9 +65,16 @@ export function parseMistake(b: Record<string, unknown>): MistakeInput {
 }
 
 export async function listKnowledgePoints(env: Env) {
-  const { results } = await env.DB.prepare('SELECT id, chapter, name FROM knowledge_points ORDER BY id').all<{
+  const { results } = await env.DB.prepare(
+    `SELECT id, book, chapter, chapter_code, section_code, section_name, name
+     FROM knowledge_points ORDER BY sort_order, id`,
+  ).all<{
     id: number;
+    book: string;
     chapter: string;
+    chapter_code: string;
+    section_code: string;
+    section_name: string;
     name: string;
   }>();
   return results;

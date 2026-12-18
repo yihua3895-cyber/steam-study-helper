@@ -11,6 +11,7 @@ import {
 } from '../api';
 import { MathText } from '../components/MathText';
 import { PipelinePanel } from '../components/PipelinePanel';
+import { useAskAi } from '../askAiContext';
 import { isActiveJob, useAiJob } from '../useAiJob';
 import { StatusBadge } from './MistakeList';
 
@@ -34,6 +35,7 @@ export function MistakeDetailPage() {
   const { id } = useParams();
   const mistakeId = Number(id);
   const navigate = useNavigate();
+  const { setPageContext } = useAskAi();
 
   const [m, setM] = useState<Mistake | null>(null);
   const [err, setErr] = useState('');
@@ -52,6 +54,11 @@ export function MistakeDetailPage() {
       const r = await api<{ item: Mistake }>(`/mistakes/${mistakeId}`);
       setM(r.item);
       setReviewStem(r.item.stem);
+      setPageContext({
+        pageTitle: r.item.source || `错题 #${r.item.id}`,
+        mistakeId: r.item.id,
+        kpId: r.item.knowledge_points[0]?.id ?? null,
+      });
       setErr('');
     } catch (e) {
       setErr((e as Error).message);
@@ -501,6 +508,16 @@ export function MistakeDetailPage() {
                   {STATUS_LABEL[s]}
                 </button>
               ))}
+            </div>
+            <div className="row" style={{ paddingTop: 8, borderTop: '1px solid var(--hairline)', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span className="body-sm muted">
+                {m.knowledge_points.length > 0
+                  ? '已同步至个人学习档案，可通过 2/3 步变式练习巩固并升级掌握度。'
+                  : '给错题关联知识点（或运行 AI 解题自动归类）后，将自动进入个人学习档案。'}
+              </span>
+              <Link to="/archive" className="btn btn-secondary btn-sm">
+                前往学习档案专练 →
+              </Link>
             </div>
           </section>
         </div>

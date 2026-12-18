@@ -1,5 +1,6 @@
 import { ERROR_CAUSES, error, json, readJson, requireUser, STATUSES, str, type Handler } from '../../../../server/lib';
-import { findOwnMistake } from '../../../../server/mistakes';
+import { findOwnMistake, setKnowledgePoints } from '../../../../server/mistakes';
+import { ensureLearningOnMistake } from '../../../../server/archive';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
 const NOT_FOUND = '没有找到这道错题';
@@ -13,7 +14,8 @@ export const onRequestGet: Handler = async ({ env, data, params }) => {
 export const onRequestPut: Handler = async ({ request, env, data, params }) => {
   const user = requireUser(data);
   const id = idOf(params.id);
-  if (!(await findOwnMistake(env, user.id, id))) return error(NOT_FOUND, 404);
+  const existing = await findOwnMistake(env, user.id, id);
+  if (!existing) return error(NOT_FOUND, 404);
   const body = (await readJson<Record<string, unknown>>(request)) ?? {};
 
   const sets: string[] = [];
@@ -47,13 +49,20 @@ export const onRequestPut: Handler = async ({ request, env, data, params }) => {
       .run();
   }
 
+  if ('kp_ids' in body && Array.isArray(body.kp_ids)) {
+    const kpIds = [...new Set(body.kp_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+    await setKnowledgePoints(env, id, kpIds);
+    await ensureLearningOnMistake(env, user.id, id, kpIds, existing.source);
+  }
+
   return json({ item: await findOwnMistake(env, user.id, id) });
 };
 
 export const onRequestDelete: Handler = async ({ env, data, params }) => {
   const user = requireUser(data);
   const id = idOf(params.id);
-  if (!(await findOwnMistake(env, user.id, id))) return error(NOT_FOUND, 404);
+  const existing = await findOwnMistake(env, user.id, id);
+  if (!existing) return error(NOT_FOUND, 404);
   const { results } = await env.DB.prepare('SELECT r2_key FROM mistake_images WHERE mistake_id = ? AND user_id = ?')
     .bind(id, user.id)
     .all<{ r2_key: string }>();

@@ -27,7 +27,11 @@ export interface User {
 
 export interface KnowledgePoint {
   id: number;
+  book?: string;
   chapter: string;
+  chapter_code?: string;
+  section_code?: string;
+  section_name?: string;
   name: string;
 }
 
@@ -91,7 +95,313 @@ export interface Stats {
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'done' | 'failed';
-export type AiJobKind = 'transcribe' | 'solve' | 'segment' | 'ocr' | 'explain';
+export type AiJobKind =
+  | 'transcribe'
+  | 'solve'
+  | 'segment'
+  | 'ocr'
+  | 'explain'
+  | 'generate_variant'
+  | 'explain_variant'
+  | 'consolidate_memory';
+
+export type MasteryState = 'unlearned' | 'learning' | 'consolidating' | 'mastered';
+
+export const MASTERY_LABEL: Record<MasteryState, string> = {
+  unlearned: '尚未学习',
+  learning: '学习中',
+  consolidating: '待巩固',
+  mastered: '已掌握',
+};
+
+export type ExplainStyle = 'foundation' | 'guided' | 'concise';
+
+export const EXPLAIN_STYLE_LABEL: Record<ExplainStyle, string> = {
+  foundation: '基础慢讲',
+  guided: '引导启发',
+  concise: '精炼提速',
+};
+
+export const EXPLAIN_STYLE_DESC: Record<ExplainStyle, string> = {
+  foundation: '多铺垫概念定义与前置公式，步幅更细，每步讲透原理',
+  guided: '先点破解题切入点与常见卡点，再展开关键推导',
+  concise: '直击核心转化与易错边界，表达紧凑适合提速复盘',
+};
+
+export interface LearningPreferences {
+  explain_style: ExplainStyle;
+  daily_goal: number;
+}
+
+export interface TextbookEntry {
+  id: number;
+  book: string;
+  chapter_code: string;
+  chapter_name: string;
+  section_code: string;
+  section_name: string;
+  kp_id: number | null;
+  entry_type: 'definition' | 'theorem' | 'example' | 'caution' | 'summary';
+  title: string;
+  content: string;
+  page_ref: string;
+  scope_guard: string;
+}
+
+export const TEXTBOOK_TYPE_LABEL: Record<TextbookEntry['entry_type'], string> = {
+  definition: '定义',
+  theorem: '定理/公式',
+  example: '经典例题',
+  caution: '范围与易错',
+  summary: '内容提要',
+};
+
+export interface MemoryEvidence {
+  type: 'mistake' | 'attempt' | 'manual';
+  id?: number;
+  label: string;
+}
+
+export interface MemoryFact {
+  id: number;
+  kp_id: number | null;
+  chapter: string | null;
+  section_code: string | null;
+  kp_name: string | null;
+  category: 'misconception' | 'habit' | 'strength';
+  statement: string;
+  evidence: MemoryEvidence[];
+  seen_count: number;
+  confidence: 'observing' | 'recurring' | 'pinned';
+  status: 'active' | 'resolved' | 'dismissed';
+  origin: 'ai' | 'manual';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileSynthesis {
+  summary_text: string;
+  focus_points: string[];
+  recent_wins: string[];
+  last_consolidated_at: string | null;
+  pending_l1_count: number;
+}
+
+export interface ArchiveRecommendation {
+  kp_id: number;
+  chapter: string;
+  section_code?: string;
+  section_name?: string;
+  name: string;
+  state: MasteryState;
+  priority_rank: number;
+  priority_kind: 'due_retest' | 'weak_learning' | 'consolidating_next';
+  badge: string;
+  reason: string;
+  mistake_count: number;
+  top_cause: string | null;
+  recommended_variant_id: number | null;
+  recommended_variant_title: string | null;
+  recommended_variant_tier: 'basic' | 'deep' | null;
+  has_video: boolean;
+  prereq_tip?: { kp_id: number; section_code: string; name: string; note: string } | null;
+}
+
+export interface ArchiveChapterItem {
+  id: number;
+  book?: string;
+  chapter: string;
+  section_code?: string;
+  section_name?: string;
+  name: string;
+  state: MasteryState;
+  mistake_count: number;
+  attempt_count: number;
+  next_review_at: string | null;
+  due_retest: boolean;
+  variant_count: number;
+  deep_variant_count: number;
+}
+
+export interface ArchiveEvent {
+  id: number;
+  kp_id?: number;
+  chapter?: string;
+  kp_name?: string;
+  from_state: MasteryState;
+  to_state: MasteryState;
+  reason: string;
+  evidence_type: string;
+  mistake_id: number | null;
+  variant_id: number | null;
+  attempt_id: number | null;
+  created_at: string;
+  mistake_source: string | null;
+  variant_title: string | null;
+}
+
+export interface ArchiveSummary {
+  preferences: LearningPreferences;
+  overview: {
+    total_kps: number;
+    counts: Record<MasteryState, number>;
+    today_attempts: number;
+    daily_goal: number;
+    total_attempts: number;
+    independent_rate: number | null;
+    total_mistakes: number;
+  };
+  recommendations: ArchiveRecommendation[];
+  chapters: { chapter: string; book?: string; items: ArchiveChapterItem[] }[];
+  error_causes: { cause: string; count: number }[];
+  recent_events: ArchiveEvent[];
+  memory_facts?: MemoryFact[];
+  memory_synthesis?: ProfileSynthesis;
+}
+
+export interface PracticeVariantSummary {
+  id: number;
+  kp_id: number;
+  chapter?: string;
+  kp_name?: string;
+  source_mistake_id: number | null;
+  variant_kind: 'immediate' | 'followup';
+  tier: 'basic' | 'deep';
+  title: string;
+  stem: string;
+  origin: 'preset' | 'ai';
+  has_video: boolean;
+  created_at: string;
+  last_attempt?: {
+    is_independent_success: number;
+    key_steps_correct: number;
+    final_correct: number;
+    used_hints: number;
+    created_at: string;
+  } | null;
+}
+
+export interface ArchiveKpDetail {
+  knowledge_point: KnowledgePoint;
+  mastery: {
+    state: MasteryState;
+    consecutive_independent: number;
+    first_independent_variant_id: number | null;
+    first_independent_at: string | null;
+    last_attempt_at: string | null;
+    next_review_at: string | null;
+    due_retest: boolean;
+    hours_since_first: number | null;
+  };
+  events: ArchiveEvent[];
+  mistakes: {
+    id: number;
+    source: string;
+    stem: string;
+    status: Status;
+    error_causes: string[];
+    error_note: string;
+    created_at: string;
+  }[];
+  variants: PracticeVariantSummary[];
+  textbook_entries?: TextbookEntry[];
+  prerequisites?: { id: number; section_code: string; name: string; note: string; state: MasteryState }[];
+  memory_facts?: MemoryFact[];
+}
+
+export interface VariantStepPublic {
+  role: 'strategy' | 'key_step' | 'final_answer';
+  label: string;
+  prompt: string;
+  options: string[];
+}
+
+export interface VariantHint {
+  level: number;
+  title: string;
+  content: string;
+}
+
+export interface PracticeDialogTurn {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  verdict: '' | 'pass' | 'partial' | 'stuck';
+  created_at: string;
+}
+
+export interface PracticeChatResponse {
+  verdict: 'pass' | 'partial' | 'stuck';
+  reply: string;
+  covered_points: string[];
+  missing_points: string[];
+  finished: boolean;
+  reference_solution?: string;
+  mastery?: {
+    from_state: MasteryState;
+    to_state: MasteryState;
+    changed: boolean;
+    reason: string;
+    next_review_at: string | null;
+  } | null;
+  explain_page?: ExplainPageData | null;
+}
+
+export interface PracticeVariantDetail {
+  variant: {
+    id: number;
+    kp_id: number;
+    source_mistake_id: number | null;
+    variant_kind: 'immediate' | 'followup';
+    tier: 'basic' | 'deep';
+    title: string;
+    stem: string;
+    origin: 'preset' | 'ai';
+    has_video: boolean;
+    created_at: string;
+    steps: VariantStepPublic[];
+    hints: VariantHint[];
+    quick_chips?: string[];
+  };
+  knowledge_point: KnowledgePoint | null;
+  mastery_state: MasteryState;
+  last_attempt: {
+    id: number;
+    key_steps_correct: boolean;
+    final_correct: boolean;
+    used_hints: number;
+    is_independent_success: boolean;
+    created_at: string;
+  } | null;
+  dialog_turns?: PracticeDialogTurn[];
+  explain_page?: ExplainPageData | null;
+  textbook_entries?: TextbookEntry[];
+}
+
+export interface PracticeAttemptResult {
+  attempt_id: number;
+  step_results: boolean[];
+  key_steps_correct: boolean;
+  final_correct: boolean;
+  used_hints: number;
+  is_independent_success: boolean;
+  mastery: {
+    from_state: MasteryState;
+    to_state: MasteryState;
+    changed: boolean;
+    reason: string;
+    next_review_at: string | null;
+  };
+  steps_review: {
+    role: 'strategy' | 'key_step' | 'final_answer';
+    label: string;
+    correct_index: number;
+    selected_index: number;
+    correct: boolean;
+    explanation: string;
+  }[];
+  explain_page: ExplainPageData | null;
+}
 
 export type PaperStatus = 'uploaded' | 'segmenting' | 'awaiting_selection' | 'done' | 'failed';
 
@@ -142,6 +452,8 @@ export interface AiJob {
   id: number;
   mistake_id: number | null;
   paper_id?: number | null;
+  kp_id?: number | null;
+  variant_id?: number | null;
   kind: AiJobKind;
   status: AiJobStatus;
   stage: string;
@@ -199,6 +511,8 @@ export interface ExplainPageData {
   type: 'choice' | 'fill' | 'solve';
   topic: string;
   summary: string;
+  diagnosis?: string;
+  textbook_ref?: string;
   stem: string;
   ans: string;
   steps: ExplainStep[];
@@ -227,6 +541,8 @@ export function parseExplainPage(result: string): ExplainPageData | null {
       type,
       topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
       summary: typeof raw.summary === 'string' ? raw.summary.trim() : '',
+      diagnosis: typeof raw.diagnosis === 'string' ? raw.diagnosis.trim() : undefined,
+      textbook_ref: typeof raw.textbook_ref === 'string' ? raw.textbook_ref.trim() : undefined,
       stem: typeof raw.stem === 'string' ? raw.stem.trim() : '',
       ans: typeof raw.ans === 'string' ? raw.ans.trim() : '',
       steps,

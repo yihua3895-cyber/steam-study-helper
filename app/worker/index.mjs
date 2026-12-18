@@ -16,7 +16,13 @@ let running = true;
 const active = new Set();
 
 async function processJob(job) {
-  const targetLabel = job.paper_id ? `试卷 #${job.paper_id}` : `错题 #${job.mistake_id}`;
+  const targetLabel = job.paper_id
+    ? `试卷 #${job.paper_id}`
+    : job.variant_id
+      ? `变式 #${job.variant_id}`
+      : job.kp_id && !job.mistake_id
+        ? `知识点 #${job.kp_id}`
+        : `错题 #${job.mistake_id}`;
   console.log(`[worker] 领取 ${job.kind} 任务 #${job.id}，${targetLabel}`);
   try {
     const handler = HANDLERS[job.kind];
@@ -40,7 +46,11 @@ async function processJob(job) {
 async function main() {
   console.log(`[worker] 连接 ${config.APP_URL}（并发上限 ${config.AGENT_CONCURRENCY}）`);
   console.log(
-    `[worker] 模式：${config.IS_MOCK ? '本地模拟模式（未配置 GEMINI_API_KEY）' : `Gemini 模型（${config.GEMINI_MODEL}）`}`,
+    `[worker] 模式：${
+      config.IS_MOCK
+        ? '本地模拟模式（未配置 API Key）'
+        : `真实模型（${config.LLM_MODEL} @ ${config.LLM_BASE_URL}）`
+    }`,
   );
   let waitingLogged = false;
 
