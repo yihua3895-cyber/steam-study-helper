@@ -5,8 +5,13 @@ dist/
 .env*
 *.log
 
-# 本机配置和临时工作区
+# 本机配置、IDE 与本地留存目录（不推送至 GitHub）
 .claude/
+.idea/
+app/
+docs/
+exam-3d/
+exam-explainer.skill
 
 # 原卷可能含学生信息，默认不进仓库
 test.docx

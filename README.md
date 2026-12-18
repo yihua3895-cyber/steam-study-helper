@@ -11,7 +11,7 @@
 ### 1. 沪教版教材知识库与知识体系
 - 严格按**沪教版《必修第一册》5 章 14 节**编排 **30 个可检验小目标**（涵盖第 1 章集合与逻辑、第 2 章等式与不等式、第 3 章幂/指数/对数、第 4 章幂/指/对函数、第 5 章函数概念/性质/应用及沪教版重点保留的 `5.4 反函数`）。
 - 教材原文（定义、定理公式、经典例题、**教学范围防超纲约束**如高一上禁用导数）结构化存入 D1 `textbook_entries`，支持 **知识点精确锚定 + SQLite FTS5 / 中文关键词检索**。
-- 内置本地教材导入工具 `app/scripts/import-textbook.mjs`，可将本地整理好的沪教版教材 Markdown 按章/节生成 SQL 导入 D1。
+- 内置本地教材导入工具 `scripts/import-textbook.mjs`，可将本地整理好的沪教版教材 Markdown 按章/节生成 SQL 导入 D1。
 
 ### 2. 个人学习档案（`/archive`）与 L1 → L2 → L3 可编辑记忆
 - **可解释四态掌握度引擎**：`尚未学习` → `学习中` → `待巩固` → `已掌握`（需在不同新变式上间隔 **≥ 24 小时**两次无引导独立通过），每次状态变化保留可溯源证据链。
@@ -54,12 +54,11 @@ flowchart LR
 
 ### 环境要求
 - **Node.js 20+** 与 npm
-- **本地运行无需 Cloudflare 账号**（Wrangler 自动在 `app/.wrangler/state/` 模拟 D1 和 R2）
+- **本地运行无需 Cloudflare 账号**（Wrangler 自动在 `.wrangler/state/` 模拟 D1 和 R2）
 
 ### 1. 安装依赖与初始化本地数据库
 
 ```bash
-cd app
 npm install
 npm run db:init
 ```
@@ -76,11 +75,10 @@ npm run db:init
 复制配置模板：
 
 ```bash
-cd app
 cp .dev.vars.example .dev.vars
 ```
 
-在 `app/.dev.vars`（已被 `.gitignore` 忽略，不会进入 Git）中填入：
+在 `.dev.vars`（已被 `.gitignore` 忽略，不会进入 Git）中填入：
 
 ```dotenv
 # 文本主干（负责讲思路判别、全局「问问 AI」、解题验算、个性化讲解、变式生成与记忆整理）
@@ -101,7 +99,6 @@ DEEPSEEK_MODEL=deepseek-chat
 终端一（启动前端热更新 + Pages Functions API）：
 
 ```bash
-cd app
 npm run dev
 ```
 
@@ -110,7 +107,6 @@ npm run dev
 终端二（可选，用于处理异步后台任务：解题讲解、生成专属变式、切题与记忆整理）：
 
 ```bash
-cd app
 npm run ai:worker
 ```
 
@@ -129,7 +125,6 @@ npm run ai:worker
 ```
 
 ```bash
-cd app
 node scripts/import-textbook.mjs ./your-textbook.md --book "沪教版·必修第一册" --out seed/textbook-import.sql
 npx wrangler d1 execute steam-db --local --file seed/textbook-import.sql
 ```
@@ -145,14 +140,14 @@ npx wrangler d1 execute steam-db --local --file seed/textbook-import.sql
 | 存储 | Cloudflare D1（SQLite + FTS5）、Cloudflare R2 |
 | AI Worker | Node.js ESM、OpenAI 兼容协议（DeepSeek + 可选视觉模型）、`mathjs`、`sharp` |
 
-| 命令（在 `app/` 下运行） | 作用 |
+| 命令 | 作用 |
 |---|---|
 | `npm run db:init` | 执行全部 D1 迁移并写入演示 Seed 数据 |
 | `npm run dev` | 启动 Vite（`:5173`）与 Wrangler Pages Functions（`:8788`） |
 | `npm start` | 构建前端并在 `http://127.0.0.1:8788` 启动完整服务 |
 | `npm run ai:worker` | 启动本地后台 AI Worker |
 | `npm run typecheck` | 同时校验前端与 Pages Functions 的 TypeScript 类型 |
-| `npm run build` | 生产构建前端至 `app/dist/` |
+| `npm run build` | 生产构建前端至 `dist/` |
 
 ---
 
@@ -160,19 +155,17 @@ npx wrangler d1 execute steam-db --local --file seed/textbook-import.sql
 
 ```text
 .
-├─ README.md                       # 项目总览（本文件）
-├─ docs/
-│  ├─ improvement-plan-v0.4.md     # v0.4 架构演进与改进设计文档
-│  ├─ report-v1.md                 # 早期试点方案报告
-│  └─ proposal-claude.md           # 初版技术方案与多方评审记录
-└─ app/
-   ├─ src/                         # React 前端（学习档案、讲思路变式、问问AI侧边栏、错题本、互动视频）
-   ├─ functions/api/               # Cloudflare Pages Functions API 路由
-   ├─ server/                      # 服务端核心领域逻辑（archive / textbook / memory / deepseek / pipeline）
-   ├─ worker/                      # 本地多阶段 AI Worker（solve / explain / variant / memory / segment / transcribe）
-   ├─ migrations/                  # D1 SQL 迁移脚本（0001 ~ 0005）
-   ├─ scripts/                     # 沪教版教材本地导入工具
-   └─ seed/                        # 演示账号与数据（seed.sql）
+├─ src/                # React 前端（学习档案、讲思路变式、问问AI侧边栏、错题本、互动视频）
+├─ functions/api/      # Cloudflare Pages Functions API 路由
+├─ server/             # 服务端核心领域逻辑（archive / textbook / memory / deepseek / pipeline）
+├─ worker/             # 本地多阶段 AI Worker（solve / explain / variant / memory / segment / transcribe）
+├─ migrations/         # D1 SQL 迁移脚本（0001 ~ 0005）
+├─ scripts/            # 沪教版教材本地导入工具
+├─ seed/               # 演示账号与数据（seed.sql）
+├─ public/             # 静态图标等公共资源
+├─ wrangler.toml       # Cloudflare Pages / D1 / R2 绑定配置
+├─ package.json        # 依赖与脚本
+└─ README.md           # 项目说明（本文件）
 ```
 
 ---
@@ -180,5 +173,4 @@ npx wrangler d1 execute steam-db --local --file seed/textbook-import.sql
 ## 隐私与部署提示
 
 - 所有原卷与错题图片默认仅所有者可见（R2 私有访问 + `private, no-store`），会话使用 PBKDF2 密码哈希与 SHA-256 令牌哈希。
-- 上线部署到 Cloudflare Pages 前，请替换 `app/wrangler.toml` 中的占位 `database_id`，通过 `wrangler pages secret put` 配置 `DEEPSEEK_API_KEY` 与 `AGENT_TOKEN`，并移除演示账号。
-- 详细开发与架构说明可进一步查阅 [app/README.md](app/README.md) 及 [docs/improvement-plan-v0.4.md](docs/improvement-plan-v0.4.md)。
+- 上线部署到 Cloudflare Pages 时可直接绑定本仓库根目录（构建命令 `npm run build`，输出目录 `dist`），将 `wrangler.toml` 中的占位 `database_id` 替换为真实 D1 ID，通过 `wrangler pages secret put` 配置 `DEEPSEEK_API_KEY` 与 `AGENT_TOKEN`，并移除演示账号。
