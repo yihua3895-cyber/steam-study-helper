@@ -147,8 +147,8 @@ export function MistakeFormPage() {
       if (
         stemChanged &&
         stem.trim() &&
-        (pipelineState === 'ready' || pipelineState === 'failed') &&
-        confirm('题干已修改，是否重新解题并生成讲解？')
+        (pipelineState === 'ready' || pipelineState === 'failed' || pipelineState === 'solving' || pipelineState === 'manual') &&
+        confirm('题干已修改，原有答案与讲解已失效。是否立即按新题干重新解题并生成讲解？')
       ) {
         await api(`/mistakes/${id}/confirm`, { method: 'POST', json: { stem: stem.trim() } });
       }

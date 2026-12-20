@@ -119,6 +119,58 @@ export function mockExplain(mistake) {
   });
 }
 
+function sanitizeWorkerVisual(rawVisual) {
+  if (!rawVisual || typeof rawVisual !== 'object' || Array.isArray(rawVisual)) return null;
+  const isTuple = (a) =>
+    Array.isArray(a) && a.length === 2 && Number.isFinite(a[0]) && Number.isFinite(a[1]) && a[0] < a[1];
+
+  if (rawVisual.kind === 'function') {
+    if (!isTuple(rawVisual.xr) || !isTuple(rawVisual.yr)) return null;
+    if (!Array.isArray(rawVisual.curves) || rawVisual.curves.length === 0) return null;
+    return {
+      ...rawVisual,
+      curves: rawVisual.curves.filter((c) => c && typeof c.expr === 'string' && c.expr.trim()),
+      points: Array.isArray(rawVisual.points) ? rawVisual.points : [],
+      vlines: Array.isArray(rawVisual.vlines) ? rawVisual.vlines : [],
+      hlines: Array.isArray(rawVisual.hlines) ? rawVisual.hlines : [],
+    };
+  }
+  if (rawVisual.kind === 'numberline') {
+    if (!isTuple(rawVisual.range)) return null;
+    if (!Array.isArray(rawVisual.intervals) || rawVisual.intervals.length === 0) return null;
+    return {
+      ...rawVisual,
+      intervals: rawVisual.intervals.filter((iv) => iv && typeof iv === 'object'),
+      ticks: Array.isArray(rawVisual.ticks) ? rawVisual.ticks : undefined,
+    };
+  }
+  return null;
+}
+
+export function compactExplainPage(page, maxChars = 48_000) {
+  if (JSON.stringify(page).length <= maxChars) return page;
+  const copy = {
+    ...page,
+    title: String(page.title || '').slice(0, 120),
+    topic: String(page.topic || '').slice(0, 120),
+    summary: String(page.summary || '').slice(0, 600),
+    diagnosis: String(page.diagnosis || '').slice(0, 800),
+    textbook_ref: String(page.textbook_ref || '').slice(0, 200),
+    stem: String(page.stem || '').slice(0, 4000),
+    ans: String(page.ans || '').slice(0, 1000),
+    steps: Array.isArray(page.steps)
+      ? page.steps.map((s) => ({
+          ...s,
+          t: String(s.t || '').slice(0, 120),
+          d: String(s.d || '').slice(0, 3000),
+          cap: typeof s.cap === 'string' ? s.cap.slice(0, 80) : undefined,
+        }))
+      : [],
+  };
+  if (JSON.stringify(copy).length <= maxChars) return copy;
+  return { ...copy, visual: null };
+}
+
 export function normalizeExplainPage(raw, mistake, fallbackAnswer = '') {
   const steps = Array.isArray(raw?.steps)
     ? raw.steps
@@ -134,9 +186,9 @@ export function normalizeExplainPage(raw, mistake, fallbackAnswer = '') {
   if (steps.length === 0) throw new Error('模型未返回有效的讲解步骤');
 
   const type = raw.type === 'choice' || raw.type === 'fill' || raw.type === 'solve' ? raw.type : 'solve';
-  const visual = raw.visual && (raw.visual.kind === 'numberline' || raw.visual.kind === 'function') ? raw.visual : null;
+  const visual = sanitizeWorkerVisual(raw.visual);
 
-  return {
+  return compactExplainPage({
     version: 1,
     title: typeof raw.title === 'string' && raw.title.trim() ? stripBold(raw.title) : mistake.source || `错题 #${mistake.id}`,
     type,
@@ -149,7 +201,7 @@ export function normalizeExplainPage(raw, mistake, fallbackAnswer = '') {
     steps,
     visual,
     isMock: false,
-  };
+  });
 }
 
 export async function runExplain(ctx, { mistake, solveResult, learnerContext, previousIssues }) {

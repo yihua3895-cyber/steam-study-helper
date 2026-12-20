@@ -39,6 +39,8 @@ export interface AiCheck {
   claim: string;
   result: string;
   ok: boolean;
+  source?: 'tool' | 'model';
+  verified?: boolean;
 }
 
 export interface AnswerConflict {
@@ -58,6 +60,13 @@ export interface AiMeta {
     confidence?: 'high' | 'medium' | 'low';
     answer_conflict?: AnswerConflict;
     warnings?: string[];
+    verified_by_tools?: boolean;
+    verification_status?: 'verified' | 'unverified' | 'needs_review';
+  };
+  stale?: {
+    reason?: string;
+    previous_stem_version?: number;
+    invalidated_at?: string;
   };
   last_failed_kind?: 'transcribe' | 'solve' | null;
 }
@@ -66,6 +75,7 @@ export interface Mistake {
   id: number;
   source: string;
   stem: string;
+  stem_version?: number;
   my_answer: string;
   correct_answer: string;
   error_causes: string[];
@@ -326,16 +336,17 @@ export interface PracticeDialogTurn {
   id: number;
   role: 'user' | 'assistant';
   content: string;
-  verdict: '' | 'pass' | 'partial' | 'stuck';
+  verdict: '' | 'pass' | 'partial' | 'stuck' | 'gave_up';
   created_at: string;
 }
 
 export interface PracticeChatResponse {
-  verdict: 'pass' | 'partial' | 'stuck';
+  verdict: 'pass' | 'partial' | 'stuck' | 'gave_up';
   reply: string;
   covered_points: string[];
   missing_points: string[];
   finished: boolean;
+  is_mock?: boolean;
   reference_solution?: string;
   mastery?: {
     from_state: MasteryState;
@@ -365,6 +376,10 @@ export interface PracticeVariantDetail {
   };
   knowledge_point: KnowledgePoint | null;
   mastery_state: MasteryState;
+  session_status?: 'active' | 'passed' | 'gave_up';
+  finished?: boolean;
+  has_more_turns?: boolean;
+  last_outcome?: PracticeChatResponse | null;
   last_attempt: {
     id: number;
     key_steps_correct: boolean;
@@ -458,6 +473,8 @@ export interface AiJob {
   status: AiJobStatus;
   stage: string;
   progress: number;
+  stem_version?: number | null;
+  is_stale?: boolean;
   result: string;
   error: string;
   claimed_at: string | null;
@@ -520,46 +537,188 @@ export interface ExplainPageData {
   isMock?: boolean;
 }
 
+function isFiniteRangeTuple(v: unknown): v is [number, number] {
+  return (
+    Array.isArray(v) &&
+    v.length === 2 &&
+    typeof v[0] === 'number' &&
+    typeof v[1] === 'number' &&
+    Number.isFinite(v[0]) &&
+    Number.isFinite(v[1]) &&
+    v[0] < v[1]
+  );
+}
+
+/** 防御性校验并清洗可视化配置；缺少必需字段（curves / intervals / 合法范围）时降级为 null（纯文字）。 */
+export function sanitizeExplainVisual(rawVisual: unknown): ExplainVisual | null {
+  if (!rawVisual || typeof rawVisual !== 'object' || Array.isArray(rawVisual)) return null;
+  const v = rawVisual as Record<string, unknown>;
+
+  const noteRaw = v.note;
+  const note =
+    noteRaw && typeof noteRaw === 'object' && !Array.isArray(noteRaw) && typeof (noteRaw as { text?: unknown }).text === 'string'
+      ? {
+          text: String((noteRaw as { text: string }).text),
+          seg: Number.isInteger((noteRaw as { seg?: unknown }).seg) ? Number((noteRaw as { seg: number }).seg) : 0,
+        }
+      : undefined;
+
+  if (v.kind === 'function') {
+    if (!isFiniteRangeTuple(v.xr) || !isFiniteRangeTuple(v.yr)) return null;
+    if (!Array.isArray(v.curves)) return null;
+    const curves = v.curves
+      .filter(
+        (c): c is { expr: string; label?: string; accent?: boolean; seg: number } =>
+          Boolean(c && typeof c === 'object' && typeof (c as { expr?: unknown }).expr === 'string' && String((c as { expr: string }).expr).trim()),
+      )
+      .map((c) => ({
+        expr: c.expr.trim(),
+        label: typeof c.label === 'string' ? c.label : undefined,
+        accent: Boolean(c.accent),
+        seg: Number.isInteger(c.seg) ? c.seg : 0,
+      }));
+    if (curves.length === 0) return null;
+
+    const points = Array.isArray(v.points)
+      ? v.points
+          .filter(
+            (p): p is { x: number; y: number; label?: string; open?: boolean; accent?: boolean; seg: number } =>
+              Boolean(
+                p &&
+                  typeof p === 'object' &&
+                  typeof (p as { x?: unknown }).x === 'number' &&
+                  Number.isFinite((p as { x: number }).x) &&
+                  typeof (p as { y?: unknown }).y === 'number' &&
+                  Number.isFinite((p as { y: number }).y),
+              ),
+          )
+          .map((p) => ({
+            x: p.x,
+            y: p.y,
+            label: typeof p.label === 'string' ? p.label : undefined,
+            open: Boolean(p.open),
+            accent: Boolean(p.accent),
+            seg: Number.isInteger(p.seg) ? p.seg : 0,
+          }))
+      : [];
+
+    const vlines = Array.isArray(v.vlines)
+      ? v.vlines
+          .filter(
+            (l): l is { x: number; label?: string; seg: number } =>
+              Boolean(l && typeof l === 'object' && typeof (l as { x?: unknown }).x === 'number' && Number.isFinite((l as { x: number }).x)),
+          )
+          .map((l) => ({
+            x: l.x,
+            label: typeof l.label === 'string' ? l.label : undefined,
+            seg: Number.isInteger(l.seg) ? l.seg : 0,
+          }))
+      : [];
+
+    const hlines = Array.isArray(v.hlines)
+      ? v.hlines
+          .filter(
+            (l): l is { y: number; label?: string; seg: number } =>
+              Boolean(l && typeof l === 'object' && typeof (l as { y?: unknown }).y === 'number' && Number.isFinite((l as { y: number }).y)),
+          )
+          .map((l) => ({
+            y: l.y,
+            label: typeof l.label === 'string' ? l.label : undefined,
+            seg: Number.isInteger(l.seg) ? l.seg : 0,
+          }))
+      : [];
+
+    return {
+      kind: 'function',
+      xr: v.xr,
+      yr: v.yr,
+      xl: typeof v.xl === 'string' ? v.xl : undefined,
+      yl: typeof v.yl === 'string' ? v.yl : undefined,
+      curves,
+      points,
+      vlines,
+      hlines,
+      note,
+    };
+  }
+
+  if (v.kind === 'numberline') {
+    if (!isFiniteRangeTuple(v.range)) return null;
+    if (!Array.isArray(v.intervals)) return null;
+    const intervals = v.intervals
+      .filter((iv): iv is NumberLineInterval => Boolean(iv && typeof iv === 'object'))
+      .map((iv) => ({
+        from: typeof iv.from === 'number' && Number.isFinite(iv.from) ? iv.from : null,
+        to: typeof iv.to === 'number' && Number.isFinite(iv.to) ? iv.to : null,
+        left: (iv.left === 'open' || iv.left === 'closed' || iv.left === 'inf' ? iv.left : 'open') as 'open' | 'closed' | 'inf',
+        right: (iv.right === 'open' || iv.right === 'closed' || iv.right === 'inf' ? iv.right : 'open') as 'open' | 'closed' | 'inf',
+        row: typeof iv.row === 'number' && Number.isFinite(iv.row) ? iv.row : -48,
+        label: typeof iv.label === 'string' ? iv.label : '',
+        accent: Boolean(iv.accent),
+        seg: Number.isInteger(iv.seg) ? iv.seg : 0,
+      }));
+    if (intervals.length === 0) return null;
+
+    const ticks = Array.isArray(v.ticks)
+      ? v.ticks.filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+      : undefined;
+
+    return {
+      kind: 'numberline',
+      range: v.range,
+      ticks,
+      intervals,
+      note,
+    };
+  }
+
+  return null;
+}
+
+export function sanitizeExplainPage(raw: unknown): ExplainPageData | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Partial<ExplainPageData>;
+  if (!Array.isArray(obj.steps) || obj.steps.length === 0) return null;
+  const steps: ExplainStep[] = obj.steps
+    .filter((s): s is ExplainStep => Boolean(s && typeof s.t === 'string' && typeof s.d === 'string'))
+    .map((s) => ({
+      t: s.t.trim(),
+      d: s.d.trim(),
+      cap: typeof s.cap === 'string' ? s.cap.trim() : undefined,
+      dur: typeof s.dur === 'number' && s.dur >= 2 && s.dur <= 15 ? s.dur : undefined,
+    }));
+  if (steps.length === 0) return null;
+  const type = obj.type === 'choice' || obj.type === 'fill' || obj.type === 'solve' ? obj.type : 'solve';
+  return {
+    version: 1,
+    title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : '错题讲解',
+    type,
+    topic: typeof obj.topic === 'string' ? obj.topic.trim() : '',
+    summary: typeof obj.summary === 'string' ? obj.summary.trim() : '',
+    diagnosis: typeof obj.diagnosis === 'string' ? obj.diagnosis.trim() : undefined,
+    textbook_ref: typeof obj.textbook_ref === 'string' ? obj.textbook_ref.trim() : undefined,
+    stem: typeof obj.stem === 'string' ? obj.stem.trim() : '',
+    ans: typeof obj.ans === 'string' ? obj.ans.trim() : '',
+    steps,
+    visual: sanitizeExplainVisual(obj.visual),
+    isMock: Boolean(obj.isMock),
+  };
+}
+
 /** 解析讲解任务结果；若为旧版纯文本则返回 null（由页面降级展示）。 */
 export function parseExplainPage(result: string): ExplainPageData | null {
   try {
-    const raw = JSON.parse(result) as Partial<ExplainPageData>;
-    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.steps) || raw.steps.length === 0) return null;
-    const steps: ExplainStep[] = raw.steps
-      .filter((s): s is ExplainStep => Boolean(s && typeof s.t === 'string' && typeof s.d === 'string'))
-      .map((s) => ({
-        t: s.t.trim(),
-        d: s.d.trim(),
-        cap: typeof s.cap === 'string' ? s.cap.trim() : undefined,
-        dur: typeof s.dur === 'number' && s.dur >= 2 && s.dur <= 15 ? s.dur : undefined,
-      }));
-    if (steps.length === 0) return null;
-    const type = raw.type === 'choice' || raw.type === 'fill' || raw.type === 'solve' ? raw.type : 'solve';
-    return {
-      version: 1,
-      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : '错题讲解',
-      type,
-      topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
-      summary: typeof raw.summary === 'string' ? raw.summary.trim() : '',
-      diagnosis: typeof raw.diagnosis === 'string' ? raw.diagnosis.trim() : undefined,
-      textbook_ref: typeof raw.textbook_ref === 'string' ? raw.textbook_ref.trim() : undefined,
-      stem: typeof raw.stem === 'string' ? raw.stem.trim() : '',
-      ans: typeof raw.ans === 'string' ? raw.ans.trim() : '',
-      steps,
-      visual: raw.visual && (raw.visual.kind === 'numberline' || raw.visual.kind === 'function') ? raw.visual : null,
-      isMock: Boolean(raw.isMock),
-    };
+    return sanitizeExplainPage(JSON.parse(result));
   } catch {
     return null;
   }
 }
 
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-  ) {
+  status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 

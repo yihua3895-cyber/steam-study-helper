@@ -232,22 +232,92 @@ export function parseVariantRubric(raw: string | null | undefined, fallbackSteps
   };
 }
 
+export interface PracticeVariantStateRow {
+  user_id: number;
+  variant_id: number;
+  session_status: 'active' | 'passed' | 'gave_up';
+  active_round_start_turn_id: number;
+  has_seen_solution: number;
+  has_received_guide: number;
+  has_completed_attempt: number;
+  last_attempt_id: number | null;
+  last_outcome_json: string;
+  updated_at: string;
+}
+
+export async function getVariantState(
+  env: Env,
+  userId: number,
+  variantId: number,
+): Promise<PracticeVariantStateRow | null> {
+  return (
+    (await env.DB.prepare('SELECT * FROM practice_variant_states WHERE user_id = ? AND variant_id = ?')
+      .bind(userId, variantId)
+      .first<PracticeVariantStateRow>()) ?? null
+  );
+}
+
 /** 对话式「讲思路」变式检验：AI 认可思路到位即过关，无需算完整道题。 */
 export async function recordIdeaCheckAttemptAndUpdateMastery(
   env: Env,
   userId: number,
   variant: PracticeVariantRow,
-  input: { passed: boolean; usedGuide: boolean; userSummary?: string },
+  input: { passed: boolean; usedGuide: boolean; userSummary?: string; isMock?: boolean; alreadyExposed?: boolean },
 ) {
   const passed = Boolean(input.passed);
-  const usedGuide = Boolean(input.usedGuide);
+  const isMock = Boolean(input.isMock);
+
+  // B16: 离线模拟判定不写入正式掌握度与学习画像，仅记录隔离后的 is_mock = 1 尝试
+  if (isMock) {
+    const insertMock = await env.DB.prepare(
+      `INSERT INTO practice_attempts
+        (user_id, variant_id, kp_id, selected_indices_json, step_results_json,
+         key_steps_correct, final_correct, used_hints, is_independent_success, is_mock)
+       VALUES (?, ?, ?, '[]', ?, ?, ?, ?, 0, 1)`,
+    )
+      .bind(
+        userId,
+        variant.id,
+        variant.kp_id,
+        JSON.stringify([passed]),
+        passed ? 1 : 0,
+        passed ? 1 : 0,
+        input.usedGuide ? 1 : 0,
+      )
+      .run();
+    const attemptId = Number(insertMock.meta.last_row_id);
+    const effectiveExplainJson = await resolveVariantExplainJson(env, userId, variant.id, variant.explain_json);
+    return {
+      attempt_id: attemptId,
+      passed,
+      used_guide: Boolean(input.usedGuide),
+      is_independent_success: false,
+      is_mock: true,
+      mastery: null,
+      explain_page: effectiveExplainJson ? parseJson<Record<string, unknown> | null>(effectiveExplainJson, null) : null,
+    };
+  }
+
+  // B08: 检查该用户历史上是否已在该题看过解析、受过引导或已有作答记录，防止清空对话刷独立掌握
+  const [stateRow, priorAttempt] = await Promise.all([
+    getVariantState(env, userId, variant.id),
+    env.DB.prepare('SELECT id FROM practice_attempts WHERE user_id = ? AND variant_id = ? AND is_mock = 0 LIMIT 1')
+      .bind(userId, variant.id)
+      .first<{ id: number }>(),
+  ]);
+  const previouslyExposed =
+    Boolean(input.alreadyExposed) ||
+    Boolean(priorAttempt) ||
+    Boolean(stateRow && (stateRow.has_seen_solution || stateRow.has_received_guide || stateRow.has_completed_attempt));
+
+  const usedGuide = Boolean(input.usedGuide) || previouslyExposed;
   const isIndependentSuccess = passed && !usedGuide;
 
   const insertAttempt = await env.DB.prepare(
     `INSERT INTO practice_attempts
       (user_id, variant_id, kp_id, selected_indices_json, step_results_json,
-       key_steps_correct, final_correct, used_hints, is_independent_success)
-     VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?)`,
+       key_steps_correct, final_correct, used_hints, is_independent_success, is_mock)
+     VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, 0)`,
   )
     .bind(
       userId,
@@ -321,7 +391,10 @@ export async function recordIdeaCheckAttemptAndUpdateMastery(
       reason = '「已掌握」状态下再次无引导准确讲清思路，巩固成功';
     }
   } else if (passed && usedGuide) {
-    if (fromState === 'unlearned' || fromState === 'learning') {
+    if (previouslyExposed) {
+      toState = fromState === 'unlearned' ? 'learning' : fromState;
+      reason = '本题此前已看过解析或作答过，重练通过已记录；升级「已掌握」需在未做过的新变式上无引导独立通过';
+    } else if (fromState === 'unlearned' || fromState === 'learning') {
       toState = 'consolidating';
       consecutive = 0;
       nextReviewSql = nowIso;
@@ -373,6 +446,7 @@ export async function recordIdeaCheckAttemptAndUpdateMastery(
 
   await bumpPendingL1AndMaybeConsolidate(env, userId);
 
+  const effectiveExplainJson = await resolveVariantExplainJson(env, userId, variant.id, variant.explain_json);
   return {
     attempt_id: attemptId,
     passed,
@@ -385,8 +459,25 @@ export async function recordIdeaCheckAttemptAndUpdateMastery(
       reason,
       next_review_at: nextReviewSql,
     },
-    explain_page: variant.explain_json ? parseJson<Record<string, unknown> | null>(variant.explain_json, null) : null,
+    explain_page: effectiveExplainJson ? parseJson<Record<string, unknown> | null>(effectiveExplainJson, null) : null,
   };
+}
+
+export async function resolveVariantExplainJson(
+  env: Env,
+  userId: number,
+  variantId: number,
+  fallbackExplainJson: string,
+): Promise<string> {
+  const userRow = await env.DB.prepare(
+    'SELECT explain_json FROM variant_user_explains WHERE user_id = ? AND variant_id = ?',
+  )
+    .bind(userId, variantId)
+    .first<{ explain_json: string }>();
+  if (userRow?.explain_json && userRow.explain_json.trim()) {
+    return userRow.explain_json;
+  }
+  return fallbackExplainJson || '';
 }
 
 export async function evaluateAttemptAndUpdateMastery(
@@ -551,6 +642,7 @@ export async function evaluateAttemptAndUpdateMastery(
     ).bind(userId, variant.kp_id, fromState, toState, reason, variant.id, attemptId, JSON.stringify(meta)),
   ]);
 
+  const effectiveExplainJson = await resolveVariantExplainJson(env, userId, variant.id, variant.explain_json);
   return {
     attempt_id: attemptId,
     step_results: stepResults,
@@ -573,7 +665,7 @@ export async function evaluateAttemptAndUpdateMastery(
       correct: stepResults[idx],
       explanation: s.explanation,
     })),
-    explain_page: variant.explain_json ? parseJson<Record<string, unknown> | null>(variant.explain_json, null) : null,
+    explain_page: effectiveExplainJson ? parseJson<Record<string, unknown> | null>(effectiveExplainJson, null) : null,
   };
 }
 
@@ -672,6 +764,7 @@ export async function buildArchiveSummary(env: Env, userId: number) {
     mistakesRes,
     variantsRes,
     attemptsRes,
+    exposedStatesRes,
     eventsRes,
     prereqRes,
     memoryFacts,
@@ -703,13 +796,14 @@ export async function buildArchiveSummary(env: Env, userId: number) {
         .bind(userId)
         .all<{ id: number; error_causes: string; status: string }>(),
       env.DB.prepare(
-        `SELECT id, kp_id, variant_kind, tier, title, origin,
-                CASE WHEN trim(explain_json) != '' THEN 1 ELSE 0 END AS has_video
-         FROM practice_variants
-         WHERE user_id IS NULL OR user_id = ?
-         ORDER BY CASE origin WHEN 'ai' THEN 0 ELSE 1 END, id`,
+        `SELECT v.id, v.kp_id, v.variant_kind, v.tier, v.title, v.origin,
+                CASE WHEN trim(COALESCE(NULLIF(vue.explain_json, ''), v.explain_json)) != '' THEN 1 ELSE 0 END AS has_video
+         FROM practice_variants v
+         LEFT JOIN variant_user_explains vue ON vue.variant_id = v.id AND vue.user_id = ?
+         WHERE v.user_id IS NULL OR v.user_id = ?
+         ORDER BY CASE v.origin WHEN 'ai' THEN 0 ELSE 1 END, v.id`,
       )
-        .bind(userId)
+        .bind(userId, userId)
         .all<{
           id: number;
           kp_id: number;
@@ -721,7 +815,7 @@ export async function buildArchiveSummary(env: Env, userId: number) {
         }>(),
       env.DB.prepare(
         `SELECT id, variant_id, kp_id, is_independent_success, key_steps_correct, final_correct, used_hints, created_at
-         FROM practice_attempts WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 200`,
+         FROM practice_attempts WHERE user_id = ? AND is_mock = 0 ORDER BY created_at DESC, id DESC`,
       )
         .bind(userId)
         .all<{
@@ -734,6 +828,12 @@ export async function buildArchiveSummary(env: Env, userId: number) {
           used_hints: number;
           created_at: string;
         }>(),
+      env.DB.prepare(
+        `SELECT variant_id FROM practice_variant_states
+         WHERE user_id = ? AND (has_seen_solution = 1 OR has_completed_attempt = 1)`,
+      )
+        .bind(userId)
+        .all<{ variant_id: number }>(),
       env.DB.prepare(
         `SELECT e.id, e.kp_id, k.chapter, k.section_code, k.name AS kp_name, e.from_state, e.to_state,
                 e.reason, e.evidence_type, e.mistake_id, e.variant_id, e.attempt_id, e.created_at,
@@ -800,15 +900,25 @@ export async function buildArchiveSummary(env: Env, userId: number) {
 
   const attemptCountByKp = new Map<number, number>();
   const attemptedVariantIds = new Set<number>();
+  for (const s of exposedStatesRes.results) attemptedVariantIds.add(s.variant_id);
   const todayStartMs = Date.now() - 24 * 3_600_000;
   let todayAttempts = 0;
-  let independentCount = 0;
+  // B22: 首轮独立通过率严格按每道变式题的第一次有效结算（最小 id）统计，不把重做混入首轮
+  const firstAttemptByVariant = new Map<number, { id: number; is_independent_success: number }>();
   for (const a of attemptsRes.results) {
     attemptCountByKp.set(a.kp_id, (attemptCountByKp.get(a.kp_id) ?? 0) + 1);
     attemptedVariantIds.add(a.variant_id);
-    if (a.is_independent_success) independentCount++;
+    const prevFirst = firstAttemptByVariant.get(a.variant_id);
+    if (!prevFirst || a.id < prevFirst.id) {
+      firstAttemptByVariant.set(a.variant_id, { id: a.id, is_independent_success: a.is_independent_success });
+    }
     const ms = parseSqliteTimeMs(a.created_at);
     if (ms !== null && ms >= todayStartMs) todayAttempts++;
+  }
+  const firstRoundTotal = firstAttemptByVariant.size;
+  let firstRoundIndependent = 0;
+  for (const entry of firstAttemptByVariant.values()) {
+    if (entry.is_independent_success) firstRoundIndependent++;
   }
 
   const counts: Record<MasteryState, number> = {
@@ -908,10 +1018,13 @@ export async function buildArchiveSummary(env: Env, userId: number) {
 
       let picked = null as (typeof kpVariants)[number] | null;
       if (isDueRetest) {
+        // B09: 隔日复测只能推荐未完成、未曝光答案且不同于首次独立题的新变式；无合适题时返回 null 以展示「AI 生成专属思路变式」
+        const eligibleRetest = kpVariants.filter(
+          (v) => v.id !== mRow?.first_independent_variant_id && !attemptedVariantIds.has(v.id),
+        );
         picked =
-          kpVariants.find((v) => v.id !== mRow?.first_independent_variant_id && v.variant_kind === 'followup') ??
-          kpVariants.find((v) => v.id !== mRow?.first_independent_variant_id) ??
-          kpVariants[0] ??
+          eligibleRetest.find((v) => v.variant_kind === 'followup') ??
+          eligibleRetest[0] ??
           null;
       } else {
         picked = kpVariants.find((v) => !attemptedVariantIds.has(v.id)) ?? kpVariants[0] ?? null;
@@ -1016,7 +1129,7 @@ export async function buildArchiveSummary(env: Env, userId: number) {
       daily_goal: preferences.daily_goal,
       total_attempts: attemptsRes.results.length,
       independent_rate:
-        attemptsRes.results.length > 0 ? Math.round((independentCount / attemptsRes.results.length) * 100) : null,
+        firstRoundTotal > 0 ? Math.round((firstRoundIndependent / firstRoundTotal) * 100) : null,
       total_mistakes: mistakesRes.results.length,
     },
     recommendations,

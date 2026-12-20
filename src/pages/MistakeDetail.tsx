@@ -388,24 +388,35 @@ export function MistakeDetailPage() {
           </section>
 
           {m.pipeline_state === 'ready' && conflict && (
-            <section className="card stack banner-warn">
-              <h2 className="title-md" style={{ margin: 0 }}>
-                答案存疑：卷面答案与 Agent 验算不一致
-              </h2>
-              <p className="body-sm" style={{ margin: 0 }}>
-                {conflict.note}
-              </p>
-              <div className="grid-2">
-                <div>
-                  <div className="caption">卷面参考答案</div>
-                  <MathText text={conflict.printed} />
+            showAnswer ? (
+              <section className="card stack banner-warn">
+                <h2 className="title-md" style={{ margin: 0 }}>
+                  答案存疑：卷面答案与 Agent 验算不一致
+                </h2>
+                <p className="body-sm" style={{ margin: 0 }}>
+                  {conflict.note}
+                </p>
+                <div className="grid-2">
+                  <div>
+                    <div className="caption">卷面参考答案</div>
+                    <MathText text={conflict.printed} />
+                  </div>
+                  <div>
+                    <div className="caption">Agent 验算结果</div>
+                    <MathText text={conflict.agent} />
+                  </div>
                 </div>
-                <div>
-                  <div className="caption">Agent 验算结果</div>
-                  <MathText text={conflict.agent} />
-                </div>
-              </div>
-            </section>
+              </section>
+            ) : (
+              <section className="card stack banner-warn">
+                <h2 className="title-md" style={{ margin: 0 }}>
+                  答案存疑提示
+                </h2>
+                <p className="body-sm" style={{ margin: 0 }}>
+                  卷面参考答案与 Agent 验算结果存在差异，当前已遮住具体内容；点击下方「显示答案」后可展开对比核对。
+                </p>
+              </section>
+            )
           )}
 
           {(m.pipeline_state === 'ready' || m.pipeline_state === 'manual') &&
@@ -421,17 +432,43 @@ export function MistakeDetailPage() {
                 </div>
                 <Block label="正确答案" text={m.correct_answer} />
                 <Block label="订正过程" text={m.correction} empty="还没有订正过程" />
+                {m.ai_meta?.solve?.verification_status === 'verified' && (
+                  <p className="caption" style={{ margin: 0, color: '#1f6b5d', fontWeight: 600 }}>
+                    ✓ 已通过数学计算工具实测验算
+                  </p>
+                )}
+                {m.ai_meta?.solve?.verification_status === 'unverified' && (
+                  <p className="caption" style={{ margin: 0, color: '#9a5b13', fontWeight: 600 }}>
+                    未调用数学工具验算（模型自述，请人工复核）
+                  </p>
+                )}
+                {m.ai_meta?.solve?.verification_status === 'needs_review' && (
+                  <p className="caption" style={{ margin: 0, color: '#b42318', fontWeight: 600 }}>
+                    部分数学工具验算未通过或异常，请人工复核
+                  </p>
+                )}
                 {checks.length > 0 && (
                   <details className="details-box" style={{ marginTop: 8 }}>
                     <summary className="caption" style={{ cursor: 'pointer' }}>
                       查看验算记录（{checks.length} 条）
                     </summary>
                     <ul className="stack" style={{ gap: 6, margin: '10px 0 0', paddingLeft: 18 }}>
-                      {checks.map((c, idx) => (
-                        <li key={idx} className="body-sm">
-                          <strong>{c.ok ? '✓' : '!'}</strong> {c.claim}：{c.result}
-                        </li>
-                      ))}
+                      {checks.map((c, idx) => {
+                        const isToolVerified =
+                          c.source === 'tool'
+                            ? c.ok
+                            : c.source === 'model'
+                              ? false
+                              : c.ok && m.ai_meta?.solve?.verification_status !== 'unverified';
+                        const mark = isToolVerified ? '✓' : c.source === 'model' ? '?' : '!';
+                        const tag = c.source === 'tool' ? '[工具实测]' : c.source === 'model' ? '[模型自述·未验算]' : '';
+                        return (
+                          <li key={idx} className="body-sm">
+                            <strong>{mark}</strong> {tag ? `${tag} ` : ''}
+                            {c.claim}：{c.result}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </details>
                 )}
@@ -462,7 +499,12 @@ export function MistakeDetailPage() {
                 按单题生成独立的互动讲解网页（支持分步展开、2D 短片演示，答案默认在最后一步才出现）。
               </p>
               {solve.error && <div className="form-error">{solve.error}</div>}
-              {solve.job?.status === 'done' ? (
+              {solve.job?.is_stale && (
+                <p className="hint" style={{ margin: 0 }}>
+                  题干已修改，原互动讲解已过期，请点击下方按钮重新生成。
+                </p>
+              )}
+              {solve.job?.status === 'done' && !solve.job?.is_stale ? (
                 <div className="row">
                   <Link to={`/mistakes/${m.id}/explain`} className="btn btn-primary">
                     打开讲解网页

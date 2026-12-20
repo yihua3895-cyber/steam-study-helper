@@ -43,23 +43,27 @@ export async function getTextbookForKps(env: Env, kpIds: number[]): Promise<Text
 
   if (direct.results.length >= 2) return direct.results;
 
-  // 若直接绑定的条目较少，按同一沪教版小节补全权威定义与范围约束
+  // B24: 按同一册别（book）+ 同一小节（section_code）成对补全教材定义，避免多册同章节号混入
   const sections = await env.DB.prepare(
-    `SELECT DISTINCT section_code FROM knowledge_points WHERE id IN (${marks}) AND trim(section_code) != ''`,
+    `SELECT DISTINCT book, section_code FROM knowledge_points WHERE id IN (${marks}) AND trim(section_code) != ''`,
   )
     .bind(...ids)
-    .all<{ section_code: string }>();
+    .all<{ book: string; section_code: string }>();
 
   if (sections.results.length === 0) return direct.results;
-  const secMarks = sections.results.map(() => '?').join(',');
+  const pairPredicates = sections.results.map(() => '(book = ? AND section_code = ?)').join(' OR ');
+  const pairArgs: string[] = [];
+  for (const s of sections.results) {
+    pairArgs.push(s.book, s.section_code);
+  }
   const secRows = await env.DB.prepare(
     `SELECT id, book, chapter_code, chapter_name, section_code, section_name, kp_id,
             entry_type, title, content, page_ref, scope_guard, sort_order
      FROM textbook_entries
-     WHERE section_code IN (${secMarks})
+     WHERE ${pairPredicates}
      ORDER BY sort_order, id LIMIT 10`,
   )
-    .bind(...sections.results.map((s) => s.section_code))
+    .bind(...pairArgs)
     .all<TextbookEntry>();
 
   const seen = new Set<number>();
@@ -97,9 +101,31 @@ export async function searchTextbook(
 ): Promise<TextbookEntry[]> {
   const limit = Math.max(1, Math.min(50, opts.limit ?? 30));
   const q = (opts.q || '').trim();
+  const book = (opts.book || '').trim();
+  const sectionCode = (opts.sectionCode || '').trim();
 
-  if (opts.kpId && Number.isInteger(opts.kpId) && opts.kpId > 0) {
+  if (opts.kpId && Number.isInteger(opts.kpId) && opts.kpId > 0 && !q && !book && !sectionCode) {
     return getTextbookForKps(env, [opts.kpId]);
+  }
+
+  // B24: 先构造书册与章节范围约束，确保 FTS5、instr() 与普通浏览全部遵守范围筛选
+  const scopeWhereT: string[] = [];
+  const scopeWherePlain: string[] = [];
+  const scopeArgs: (string | number)[] = [];
+  if (book) {
+    scopeWhereT.push('t.book = ?');
+    scopeWherePlain.push('book = ?');
+    scopeArgs.push(book);
+  }
+  if (sectionCode) {
+    scopeWhereT.push('t.section_code = ?');
+    scopeWherePlain.push('section_code = ?');
+    scopeArgs.push(sectionCode);
+  }
+  if (opts.kpId && Number.isInteger(opts.kpId) && opts.kpId > 0) {
+    scopeWhereT.push('t.kp_id = ?');
+    scopeWherePlain.push('kp_id = ?');
+    scopeArgs.push(opts.kpId);
   }
 
   if (q) {
@@ -107,7 +133,7 @@ export async function searchTextbook(
     const collected: TextbookEntry[] = [];
     const seen = new Set<number>();
 
-    // 1) FTS5 精确检索（过滤中英文标点，避免语法报错）
+    const ftsScopeSql = scopeWhereT.length > 0 ? `AND ${scopeWhereT.join(' AND ')}` : '';
     const safeFts = q.replace(/["'*^():\-？?！!。，,、；;（）【】「」]/g, ' ').trim();
     if (safeFts && safeFts.length <= 40) {
       try {
@@ -116,10 +142,10 @@ export async function searchTextbook(
                   t.entry_type, t.title, t.content, t.page_ref, t.scope_guard, t.sort_order
            FROM textbook_entries_fts f
            JOIN textbook_entries t ON t.id = f.rowid
-           WHERE textbook_entries_fts MATCH ?
+           WHERE textbook_entries_fts MATCH ? ${ftsScopeSql}
            ORDER BY rank, t.sort_order LIMIT ?`,
         )
-          .bind(safeFts, limit)
+          .bind(safeFts, ...scopeArgs, limit)
           .all<TextbookEntry>();
         for (const r of ftsRes.results) {
           seen.add(r.id);
@@ -130,7 +156,7 @@ export async function searchTextbook(
       }
     }
 
-    // 2) 使用 SQLite instr() 替代 LIKE（无 D1 50 字节长度限制，且支持自然语言问句中的关键词召回）
+    const plainScopePrefix = scopeWherePlain.length > 0 ? `${scopeWherePlain.join(' AND ')} AND ` : '';
     for (const term of terms) {
       if (collected.length >= limit) break;
       const needle = term.toLowerCase();
@@ -138,14 +164,16 @@ export async function searchTextbook(
         `SELECT id, book, chapter_code, chapter_name, section_code, section_name, kp_id,
                 entry_type, title, content, page_ref, scope_guard, sort_order
          FROM textbook_entries
-         WHERE instr(lower(title), ?) > 0
+         WHERE ${plainScopePrefix}(
+            instr(lower(title), ?) > 0
             OR instr(lower(content), ?) > 0
             OR instr(lower(section_name), ?) > 0
             OR instr(lower(chapter_name), ?) > 0
             OR instr(lower(scope_guard), ?) > 0
+         )
          ORDER BY sort_order, id LIMIT ?`,
       )
-        .bind(needle, needle, needle, needle, needle, limit)
+        .bind(...scopeArgs, needle, needle, needle, needle, needle, limit)
         .all<TextbookEntry>();
       for (const r of res.results) {
         if (!seen.has(r.id) && collected.length < limit) {
@@ -157,24 +185,14 @@ export async function searchTextbook(
     return collected;
   }
 
-  const where: string[] = [];
-  const args: (string | number)[] = [];
-  if (opts.book?.trim()) {
-    where.push('book = ?');
-    args.push(opts.book.trim());
-  }
-  if (opts.sectionCode?.trim()) {
-    where.push('section_code = ?');
-    args.push(opts.sectionCode.trim());
-  }
-  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const whereSql = scopeWherePlain.length > 0 ? `WHERE ${scopeWherePlain.join(' AND ')}` : '';
   const res = await env.DB.prepare(
     `SELECT id, book, chapter_code, chapter_name, section_code, section_name, kp_id,
             entry_type, title, content, page_ref, scope_guard, sort_order
      FROM textbook_entries ${whereSql}
      ORDER BY sort_order, id LIMIT ?`,
   )
-    .bind(...args, limit)
+    .bind(...scopeArgs, limit)
     .all<TextbookEntry>();
   return res.results;
 }

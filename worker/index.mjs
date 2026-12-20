@@ -46,10 +46,19 @@ async function processJob(job) {
 async function main() {
   console.log(`[worker] 连接 ${config.APP_URL}（并发上限 ${config.AGENT_CONCURRENCY}）`);
   console.log(
-    `[worker] 模式：${
-      config.IS_MOCK
-        ? '本地模拟模式（未配置 API Key）'
-        : `真实模型（${config.LLM_MODEL} @ ${config.LLM_BASE_URL}）`
+    `[worker] 文本通道：${
+      config.HAS_TEXT_MODEL
+        ? `真实模型（${config.LLM_MODEL} @ ${config.LLM_BASE_URL}）`
+        : '离线模拟模式（未配置文本模型 Key）'
+    }`,
+  );
+  console.log(
+    `[worker] 视觉通道：${
+      config.HAS_VISION_MODEL
+        ? `真实模型（${config.VISION_MODEL} @ ${config.VISION_BASE_URL}）`
+        : config.IS_VISION_MOCK
+          ? '离线模拟模式（文本与视觉均未配置）'
+          : '未配置（请在项目根目录 .dev.vars 配置 VISION_API_KEY 或 GEMINI_API_KEY）'
     }`,
   );
   let waitingLogged = false;

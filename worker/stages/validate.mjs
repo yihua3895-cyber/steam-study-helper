@@ -52,6 +52,19 @@ export function validateExplainPage(page) {
       if (!isRangeTuple(visual.xr)) visualIssues.push('function visual.xr 必须是 [xmin, xmax] 且 xmin < xmax');
       if (!isRangeTuple(visual.yr)) visualIssues.push('function visual.yr 必须是 [ymin, ymax] 且 ymin < ymax');
 
+      if (!Array.isArray(visual.curves) || visual.curves.length === 0) {
+        visualIssues.push('function visual.curves 必须是非空数组');
+      }
+      if (visual.points !== undefined && !Array.isArray(visual.points)) {
+        visualIssues.push('function visual.points 必须是数组');
+      }
+      if (visual.vlines !== undefined && !Array.isArray(visual.vlines)) {
+        visualIssues.push('function visual.vlines 必须是数组');
+      }
+      if (visual.hlines !== undefined && !Array.isArray(visual.hlines)) {
+        visualIssues.push('function visual.hlines 必须是数组');
+      }
+
       const curves = Array.isArray(visual.curves) ? visual.curves : [];
       const compiledCurves = [];
       const [xmin, xmax] = isRangeTuple(visual.xr) ? visual.xr : [-5, 5];
@@ -116,6 +129,12 @@ export function validateExplainPage(page) {
       });
     } else if (visual.kind === 'numberline') {
       if (!isRangeTuple(visual.range)) visualIssues.push('numberline visual.range 必须是 [min, max] 且 min < max');
+      if (!Array.isArray(visual.intervals) || visual.intervals.length === 0) {
+        visualIssues.push('numberline visual.intervals 必须是非空数组');
+      }
+      if (visual.ticks !== undefined && !Array.isArray(visual.ticks)) {
+        visualIssues.push('numberline visual.ticks 必须是数组');
+      }
       const intervals = Array.isArray(visual.intervals) ? visual.intervals : [];
       intervals.forEach((iv, idx) => {
         if (!isValidSeg(iv?.seg, stepCount)) visualIssues.push(`intervals[${idx}].seg (${iv?.seg}) 超出步骤范围`);

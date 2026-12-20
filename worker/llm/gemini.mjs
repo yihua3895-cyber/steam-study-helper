@@ -1,4 +1,4 @@
-import { config } from '../config.mjs';
+import { getConfig } from '../config.mjs';
 
 const RETRY_DELAYS_MS = [2000, 5000];
 
@@ -41,19 +41,23 @@ export async function chatCompletion({
   responseFormat,
   baseUrl,
   apiKey,
-  timeoutMs = config.AI_TIMEOUT_MS,
+  timeoutMs,
 }) {
+  const cfg = getConfig();
+  const effectiveTimeoutMs = timeoutMs ?? cfg.AI_TIMEOUT_MS;
   const needsVision = hasVisionImage(messages);
-  const resolvedBaseUrl = (baseUrl || (needsVision ? config.VISION_BASE_URL : config.LLM_BASE_URL)).replace(/\/$/, '');
-  const resolvedModel = model || (needsVision ? config.VISION_MODEL : config.LLM_MODEL);
-  const resolvedApiKey = apiKey || (needsVision ? config.VISION_API_KEY : config.LLM_API_KEY);
+  const resolvedBaseUrl = (baseUrl || (needsVision ? cfg.VISION_BASE_URL : cfg.LLM_BASE_URL)).replace(/\/$/, '');
+  const resolvedModel = model || (needsVision ? cfg.VISION_MODEL : cfg.LLM_MODEL);
+  const resolvedApiKey = apiKey || (needsVision ? cfg.VISION_API_KEY : cfg.LLM_API_KEY);
 
   if (needsVision && (!resolvedApiKey || /deepseek\.com/i.test(resolvedBaseUrl))) {
     throw new Error(
-      '当前文本模型（DeepSeek）不支持图片输入，请在 app/.dev.vars 中额外配置视觉模型（VISION_API_KEY / VISION_BASE_URL / VISION_MODEL，如通义千问 VL 或 Gemini），或直接手动输入题干。',
+      '当前未配置可用的视觉模型通道，请在项目根目录 .dev.vars 中配置 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL（如通义千问 VL 或 Gemini），或直接手动输入题干。',
     );
   }
-  if (!resolvedApiKey) throw new Error('未配置模型 API Key（DEEPSEEK_API_KEY / LLM_API_KEY / GEMINI_API_KEY）');
+  if (!resolvedApiKey) {
+    throw new Error('未配置文本模型 API Key，请在项目根目录 .dev.vars 中配置 DEEPSEEK_API_KEY / LLM_API_KEY / GEMINI_API_KEY');
+  }
 
   const isDeepSeek = /deepseek\.com/i.test(resolvedBaseUrl);
   const normalizedResponseFormat =
@@ -83,11 +87,11 @@ export async function chatCompletion({
           'content-type': 'application/json',
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(effectiveTimeoutMs),
       });
     } catch (err) {
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`模型接口请求超时（>${Math.round(timeoutMs / 1000)}秒）`);
+        throw new Error(`模型接口请求超时（>${Math.round(effectiveTimeoutMs / 1000)}秒）`);
       }
       if (attempt < RETRY_DELAYS_MS.length) {
         await sleep(RETRY_DELAYS_MS[attempt]);

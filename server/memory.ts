@@ -218,7 +218,32 @@ export async function enqueueMemoryConsolidation(env: Env, userId: number): Prom
   return Number(inserted.meta.last_row_id) || null;
 }
 
-/** 每累计新增 3 条 L1 痕迹（错题或变式练习），自动异步触发一次记忆整理。 */
+function dedupeEvidence(rawList: unknown): MemoryEvidence[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: MemoryEvidence[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Partial<MemoryEvidence>;
+    const type: MemoryEvidence['type'] =
+      item.type === 'mistake' || item.type === 'attempt' || item.type === 'manual' ? item.type : 'manual';
+    const idNum = item.id !== undefined && item.id !== null ? Number(item.id) : NaN;
+    const hasId = Number.isInteger(idNum) && idNum > 0;
+    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 120) : '';
+    if (!hasId && !label) continue;
+    const key = hasId ? `${type}#${idNum}` : `${type}:label:${label.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      type,
+      ...(hasId ? { id: idNum } : {}),
+      label: label || `${type} #${idNum}`,
+    });
+  }
+  return out;
+}
+
+/** 每累计新增 3 条 L1 痕迹（错题或变式练习），自动异步触发一次记忆整理（不提前清零，避免丢失整理期间新增）。 */
 export async function bumpPendingL1AndMaybeConsolidate(env: Env, userId: number): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO learner_profile_synthesis (user_id, pending_l1_count, updated_at)
@@ -236,15 +261,15 @@ export async function bumpPendingL1AndMaybeConsolidate(env: Env, userId: number)
 
   if ((row?.pending_l1_count ?? 0) >= 3) {
     await enqueueMemoryConsolidation(env, userId);
-    await env.DB.prepare(
-      `UPDATE learner_profile_synthesis SET pending_l1_count = 0, updated_at = datetime('now') WHERE user_id = ?`,
-    )
-      .bind(userId)
-      .run();
   }
 }
 
-export async function applyConsolidationOutputs(env: Env, userId: number, rawResult: string): Promise<void> {
+export async function applyConsolidationOutputs(
+  env: Env,
+  userId: number,
+  rawResult: string,
+  requestMetaRaw?: string,
+): Promise<void> {
   const parsed = parseJson<Record<string, unknown>>(rawResult, {});
   const ops = Array.isArray(parsed.operations) ? parsed.operations : [];
 
@@ -262,9 +287,9 @@ export async function applyConsolidationOutputs(env: Env, userId: number, rawRes
           : 'misconception';
       const kpId = Number(op.kp_id);
       const validKpId = Number.isInteger(kpId) && kpId > 0 ? kpId : null;
-      const ev = Array.isArray(op.evidence) ? op.evidence.slice(0, 6) : [];
+      // B20: 按去重后的不同来源证据计数
+      const ev = dedupeEvidence(op.evidence).slice(0, 6);
       const seenCount = Math.max(1, ev.length);
-      // 克制断言（Hedged Claims）：单次出现为 observing，跨 ≥2 证据才升 recurring
       const confidence: MemoryConfidence = seenCount >= 2 ? 'recurring' : 'observing';
       await env.DB.prepare(
         `INSERT INTO learner_memory_facts
@@ -282,16 +307,19 @@ export async function applyConsolidationOutputs(env: Env, userId: number, rawRes
         .bind(factId, userId)
         .first<{ id: number; statement: string; evidence_json: string; seen_count: number; confidence: MemoryConfidence }>();
       if (!cur) continue;
-      const prevEv = parseJson<MemoryEvidence[]>(cur.evidence_json, []);
-      const addEv = Array.isArray(op.evidence) ? (op.evidence as MemoryEvidence[]) : [];
-      const mergedEv = [...prevEv];
-      for (const item of addEv) {
-        if (item && typeof item.label === 'string' && !mergedEv.some((e) => e.type === item.type && e.id === item.id)) {
-          mergedEv.push(item);
-        }
-      }
-      const nextCount = Math.max(cur.seen_count + 1, mergedEv.length);
-      const nextConf: MemoryConfidence = cur.confidence === 'pinned' ? 'pinned' : nextCount >= 2 ? 'recurring' : 'observing';
+      const prevEv = dedupeEvidence(parseJson<MemoryEvidence[]>(cur.evidence_json, []));
+      const addEv = dedupeEvidence(op.evidence);
+      const mergedEv = dedupeEvidence([...prevEv, ...addEv]);
+      const addedDistinct = Math.max(0, mergedEv.length - prevEv.length);
+      // B20: 仅当出现新的不同证据时才增加 seen_count，重复提交同一证据不升级
+      const nextCount =
+        addedDistinct > 0 ? Math.max(cur.seen_count + addedDistinct, mergedEv.length) : cur.seen_count;
+      const nextConf: MemoryConfidence =
+        cur.confidence === 'pinned'
+          ? 'pinned'
+          : addedDistinct > 0 && nextCount >= 2
+            ? 'recurring'
+            : cur.confidence;
       const nextStmt = typeof op.statement === 'string' && op.statement.trim() ? op.statement.trim().slice(0, 240) : cur.statement;
       await env.DB.prepare(
         `UPDATE learner_memory_facts
@@ -324,19 +352,48 @@ export async function applyConsolidationOutputs(env: Env, userId: number, rawRes
       ? synthesis.recent_wins.filter((x): x is string => typeof x === 'string').slice(0, 5)
       : [];
 
-    await env.DB.prepare(
-      `INSERT INTO learner_profile_synthesis
-        (user_id, summary_text, focus_points_json, recent_wins_json, last_consolidated_at, pending_l1_count, updated_at)
-       VALUES (?, ?, ?, ?, datetime('now'), 0, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET
-         summary_text = excluded.summary_text,
-         focus_points_json = excluded.focus_points_json,
-         recent_wins_json = excluded.recent_wins_json,
-         last_consolidated_at = datetime('now'),
-         pending_l1_count = 0,
-         updated_at = datetime('now')`,
-    )
-      .bind(userId, summaryText, JSON.stringify(focusPoints), JSON.stringify(recentWins))
-      .run();
+    // B21: 仅扣减本次任务领取时快照的 pending_l1_count，保留整理期间新增的增量计数
+    const reqMeta = parseJson<Record<string, unknown>>(requestMetaRaw, {});
+    const snapshotRaw = Number(reqMeta.snapshot_pending_l1);
+    const hasSnapshot = Number.isInteger(snapshotRaw) && snapshotRaw >= 0;
+
+    if (hasSnapshot) {
+      await env.DB.prepare(
+        `INSERT INTO learner_profile_synthesis
+          (user_id, summary_text, focus_points_json, recent_wins_json, last_consolidated_at, pending_l1_count, updated_at)
+         VALUES (?, ?, ?, ?, datetime('now'), 0, datetime('now'))
+         ON CONFLICT(user_id) DO UPDATE SET
+           summary_text = excluded.summary_text,
+           focus_points_json = excluded.focus_points_json,
+           recent_wins_json = excluded.recent_wins_json,
+           last_consolidated_at = datetime('now'),
+           pending_l1_count = MAX(0, learner_profile_synthesis.pending_l1_count - ?),
+           updated_at = datetime('now')`,
+      )
+        .bind(userId, summaryText, JSON.stringify(focusPoints), JSON.stringify(recentWins), snapshotRaw)
+        .run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO learner_profile_synthesis
+          (user_id, summary_text, focus_points_json, recent_wins_json, last_consolidated_at, pending_l1_count, updated_at)
+         VALUES (?, ?, ?, ?, datetime('now'), 0, datetime('now'))
+         ON CONFLICT(user_id) DO UPDATE SET
+           summary_text = excluded.summary_text,
+           focus_points_json = excluded.focus_points_json,
+           recent_wins_json = excluded.recent_wins_json,
+           last_consolidated_at = datetime('now'),
+           updated_at = datetime('now')`,
+      )
+        .bind(userId, summaryText, JSON.stringify(focusPoints), JSON.stringify(recentWins))
+        .run();
+    }
+
+    // 若整理期间新增记录已经再次达到阈值（>= 3），立即排下一轮整理
+    const remaining = await env.DB.prepare('SELECT pending_l1_count FROM learner_profile_synthesis WHERE user_id = ?')
+      .bind(userId)
+      .first<{ pending_l1_count: number }>();
+    if ((remaining?.pending_l1_count ?? 0) >= 3) {
+      await enqueueMemoryConsolidation(env, userId);
+    }
   }
 }

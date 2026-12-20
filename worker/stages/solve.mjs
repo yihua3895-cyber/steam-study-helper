@@ -80,7 +80,104 @@ function normalizeAnswerForCompare(s) {
     .toLowerCase();
 }
 
-export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIssues }) {
+function evaluateToolExecution(fnName, rawArgs, output) {
+  let parsedArgs = {};
+  try {
+    parsedArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs || '{}') : rawArgs || {};
+  } catch {
+    parsedArgs = {};
+  }
+  const expr = typeof parsedArgs?.expr === 'string' ? parsedArgs.expr.slice(0, 120) : '';
+  const claim = expr ? `[工具 ${fnName}] ${expr}` : `[工具 ${fnName}]`;
+
+  if (!output || typeof output !== 'object' || output.error) {
+    return {
+      tool: fnName,
+      claim,
+      result: output?.error ? String(output.error).slice(0, 180) : '工具返回异常',
+      ok: false,
+      source: 'tool',
+      verified: true,
+    };
+  }
+
+  if (fnName === 'evaluate') {
+    const ok = Boolean(output.finite);
+    return {
+      tool: fnName,
+      claim,
+      result: ok ? `计算值 = ${output.value}` : `结果非有限实数：${output.value}`,
+      ok,
+      source: 'tool',
+      verified: true,
+    };
+  }
+
+  if (fnName === 'check_roots') {
+    const list = Array.isArray(output.results) ? output.results : [];
+    const ok = list.length > 0 && list.every((r) => Boolean(r.defined && r.ok));
+    const detail = list
+      .slice(0, 5)
+      .map((r) => `${r.candidate}:${r.ok ? '残差≈0' : r.defined ? `残差=${r.residual}` : '无定义'}`)
+      .join('，');
+    return {
+      tool: fnName,
+      claim,
+      result: detail || '无候选根结果',
+      ok,
+      source: 'tool',
+      verified: true,
+    };
+  }
+
+  if (fnName === 'sample_function') {
+    const list = Array.isArray(output.samples) ? output.samples : [];
+    const ok = list.length > 0 && list.some((s) => Boolean(s.finite));
+    const detail = list
+      .slice(0, 5)
+      .map((s) => `(${s.x}, ${s.finite ? s.y : '无定义'})`)
+      .join('，');
+    return {
+      tool: fnName,
+      claim,
+      result: detail || '无采样点',
+      ok,
+      source: 'tool',
+      verified: true,
+    };
+  }
+
+  if (fnName === 'check_domain') {
+    const list = Array.isArray(output.results) ? output.results : [];
+    const ok = list.length > 0;
+    const detail = list
+      .slice(0, 5)
+      .map((r) => `${r.value}:${r.defined ? '有定义' : '无定义'}`)
+      .join('，');
+    return {
+      tool: fnName,
+      claim,
+      result: detail || '无边界检验结果',
+      ok,
+      source: 'tool',
+      verified: true,
+    };
+  }
+
+  return {
+    tool: fnName,
+    claim,
+    result: '未知数学工具',
+    ok: false,
+    source: 'tool',
+    verified: true,
+  };
+}
+
+export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIssues, deps = {} }) {
+  const runChatCompletion = deps.chatCompletion ?? chatCompletion;
+  const runChatJson = deps.chatJson ?? chatJson;
+  const runExecuteTool = deps.executeTool ?? executeTool;
   const kpListText =
     Array.isArray(knowledgePoints) && knowledgePoints.length > 0
       ? `可选知识点列表（格式 id: 章节 · 名称）：\n${knowledgePoints.map((k) => `${k.id}: ${k.chapter} · ${k.name}`).join('\n')}`
@@ -112,8 +209,10 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
     { role: 'user', content: userLines.join('\n') },
   ];
 
+  const toolExecutions = [];
+
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const res = await chatCompletion({
+    const res = await runChatCompletion({
       temperature: 0.1,
       maxTokens: 4096,
       tools: MATH_TOOLS,
@@ -137,7 +236,8 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
     for (const tc of res.toolCalls) {
       const fnName = tc?.function?.name || '';
       const fnArgs = tc?.function?.arguments || '{}';
-      const output = executeTool(fnName, fnArgs);
+      const output = runExecuteTool(fnName, fnArgs);
+      toolExecutions.push(evaluateToolExecution(fnName, fnArgs, output));
       messages.push({
         role: 'tool',
         tool_call_id: tc.id || fnName,
@@ -152,7 +252,7 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
       '请把你刚才验算后的完整解答整理成规定 JSON 对象输出：包含 final_answer（公式用 $...$）、steps（每步 { title, detail }，不要用 **）、checks（验算记录数组 { claim, result, ok }）、confidence（high/medium/low），以及从可选知识点列表中匹配出的 1~2 个 kp_ids，和根据学生原答案/卡点推断的 1~2 个 suggested_error_causes（可选值：概念不清/审题错误/方法不会/计算错误/粗心）。',
   });
 
-  const { data, usage } = await chatJson({
+  const { data, usage } = await runChatJson({
     temperature: 0.1,
     maxTokens: 4096,
     responseFormat: SOLVE_SCHEMA,
@@ -167,20 +267,50 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
         .map((s) => ({ title: stripBold(s.title), detail: stripBold(s.detail) }))
         .filter((s) => s.title && s.detail)
     : [];
-  const checks = Array.isArray(data?.checks)
+
+  // B04: 严格区分工具实测与模型自述；未调用数学工具或工具异常时不得标记 ok=true 或高置信度
+  const toolCallCount = toolExecutions.length;
+  const passedToolCount = toolExecutions.filter((t) => t.ok).length;
+  const failedToolCount = toolExecutions.filter((t) => !t.ok).length;
+  const verificationStatus =
+    toolCallCount === 0 ? 'unverified' : failedToolCount > 0 || passedToolCount === 0 ? 'needs_review' : 'verified';
+  const verifiedByTools = verificationStatus === 'verified';
+
+  const modelChecks = Array.isArray(data?.checks)
     ? data.checks
         .filter((c) => c && typeof c.claim === 'string')
-        .slice(0, 12)
+        .slice(0, 8)
         .map((c) => ({
           claim: stripBold(c.claim).slice(0, 200),
           result: stripBold(String(c.result ?? '')).slice(0, 200),
-          ok: Boolean(c.ok),
+          ok: false,
+          source: 'model',
+          verified: false,
         }))
     : [];
-  const confidence =
+
+  const toolChecks = toolExecutions.slice(0, 12).map(({ claim, result, ok, source, verified }) => ({
+    claim,
+    result,
+    ok,
+    source,
+    verified,
+  }));
+
+  const checks = [...toolChecks, ...modelChecks].slice(0, 12);
+
+  let confidence =
     data?.confidence === 'high' || data?.confidence === 'medium' || data?.confidence === 'low'
       ? data.confidence
       : 'medium';
+  const solveWarnings = [];
+  if (verificationStatus === 'unverified') {
+    confidence = 'low';
+    solveWarnings.push('本次求解未调用数学计算工具验算，请人工复核结论');
+  } else if (verificationStatus === 'needs_review') {
+    confidence = passedToolCount === 0 ? 'low' : confidence === 'high' ? 'medium' : confidence;
+    solveWarnings.push('部分数学工具验算未通过或出现异常，请人工复核结论');
+  }
 
   const issues = [];
   if (!finalAnswer) issues.push('未生成最终答案');
@@ -199,7 +329,7 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
     : '';
   if (printed && normalizeAnswerForCompare(printed) !== normalizeAnswerForCompare(finalAnswer)) {
     try {
-      const cmp = await chatJson({
+      const cmp = await runChatJson({
         temperature: 0,
         maxTokens: 512,
         responseFormat: COMPARE_SCHEMA,
@@ -247,6 +377,10 @@ export async function runSolve(ctx, { mistake, knowledgePoints = [], previousIss
     correction,
     checks,
     confidence,
+    verified_by_tools: verifiedByTools,
+    verification_status: verificationStatus,
+    tool_checks_count: toolCallCount,
+    warnings: solveWarnings,
     answer_conflict: answerConflict,
     kp_ids: kpIds,
     suggested_error_causes: suggestedErrorCauses,

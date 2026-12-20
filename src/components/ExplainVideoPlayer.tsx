@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ExplainStep, ExplainVisual } from '../api';
 import { compileMathExpr } from '../mathEval';
+import { computePlayAction, locateSegment } from './explainPlayerLogic';
 
 const W = 960;
 const H = 600;
@@ -94,6 +95,7 @@ function drawVisualFrame(
   };
 
   if (visual.kind === 'numberline') {
+    if (!Array.isArray(visual.range) || visual.range.length !== 2) return;
     const [xmin, xmax] = visual.range;
     const span = Math.max(1e-6, xmax - xmin);
     const px0 = 96;
@@ -141,7 +143,8 @@ function drawVisualFrame(
     ctx.restore();
 
     // 区间条
-    for (const iv of visual.intervals) {
+    const intervals = Array.isArray(visual.intervals) ? visual.intervals : [];
+    for (const iv of intervals) {
       const p = k(iv.seg, 0.2, 1.2);
       if (p <= 0) continue;
       const xStart = iv.from === null || iv.left === 'inf' ? px0 - 12 : toX(iv.from);
@@ -220,6 +223,7 @@ function drawVisualFrame(
   }
 
   // function 坐标系可视化
+  if (!Array.isArray(visual.xr) || visual.xr.length !== 2 || !Array.isArray(visual.yr) || visual.yr.length !== 2) return;
   const [xmin, xmax] = visual.xr;
   const [ymin, ymax] = visual.yr;
   const box = { x: 100, y: 90, w: W - 180, h: H - 170 };
@@ -310,7 +314,8 @@ function drawVisualFrame(
   }
 
   // 函数曲线
-  visual.curves.forEach((curve, idx) => {
+  const curves = Array.isArray(visual.curves) ? visual.curves : [];
+  curves.forEach((curve, idx) => {
     const fn = compiledCurves[idx];
     const p = k(curve.seg, 0.15, 1.4);
     if (!fn || p <= 0) return;
@@ -423,8 +428,8 @@ export function ExplainVideoPlayer(props: {
   }, [segs]);
 
   const compiledCurves = useMemo(() => {
-    if (visual.kind !== 'function') return [];
-    return visual.curves.map((c) => compileMathExpr(c.expr));
+    if (visual.kind !== 'function' || !Array.isArray(visual.curves)) return [];
+    return visual.curves.map((c) => (c && typeof c.expr === 'string' ? compileMathExpr(c.expr) : null));
   }, [visual]);
 
   // 初始停在第 1 段末的预览帧（不自动播放）
@@ -439,15 +444,7 @@ export function ExplainVideoPlayer(props: {
   timeRef.current = time;
 
   const locate = useCallback(
-    (t: number) => {
-      for (let i = 0; i < segs.length; i++) {
-        const end = offsets.starts[i] + segs[i].dur;
-        if (t < end || i === segs.length - 1) {
-          return { seg: i, sec: Math.max(0, t - offsets.starts[i]), end };
-        }
-      }
-      return { seg: 0, sec: 0, end: segs[0]?.dur ?? DEFAULT_DUR };
-    },
+    (t: number) => locateSegment(t, segs, offsets, DEFAULT_DUR),
     [segs, offsets],
   );
 
@@ -505,26 +502,26 @@ export function ExplainVideoPlayer(props: {
   }, [time, visual, compiledCurves, locate, themeKey]);
 
   const togglePlay = useCallback(() => {
-    if (playing) {
+    const next = computePlayAction({
+      playing,
+      everPlayed,
+      time: timeRef.current,
+      segs,
+      offsets,
+    });
+    if (next.action === 'pause') {
       setPlaying(false);
       return;
     }
     setEverPlayed(true);
-    const { seg, end } = locate(timeRef.current);
-    const atSegEnd = timeRef.current >= end - 0.05;
-    if (atSegEnd) {
-      const nextSeg = seg + 1 < segs.length ? seg + 1 : 0;
-      const start = offsets.starts[nextSeg];
-      playTargetEndRef.current = start + segs[nextSeg].dur;
-      lastExternalStep.current = nextSeg;
-      onStepChange(nextSeg);
-      setTime(start);
-      setPlaying(true);
-    } else {
-      playTargetEndRef.current = end;
-      setPlaying(true);
+    playTargetEndRef.current = next.targetEnd;
+    if (next.stepChanged) {
+      lastExternalStep.current = next.seg;
+      onStepChange(next.seg);
     }
-  }, [playing, locate, segs, offsets, onStepChange]);
+    setTime(next.startTime);
+    setPlaying(true);
+  }, [playing, everPlayed, segs, offsets, onStepChange]);
 
   // 键盘快捷键：Space 播放/暂停，← → 切换步骤
   useEffect(() => {
@@ -547,7 +544,7 @@ export function ExplainVideoPlayer(props: {
   }, [togglePlay, activeStep, segs.length, onStepChange]);
 
   const loc = locate(time);
-  const atEnd = !playing && time >= loc.end - 0.05;
+  const atEnd = everPlayed && !playing && time >= loc.end - 0.05;
   const isLast = loc.seg === segs.length - 1;
   const caption = atEnd
     ? isLast

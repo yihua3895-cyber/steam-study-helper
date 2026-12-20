@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   api,
   MASTERY_LABEL,
+  parseExplainPage,
+  sanitizeExplainPage,
   TEXTBOOK_TYPE_LABEL,
   type AiJob,
   type ExplainPageData,
@@ -22,24 +24,50 @@ const VERDICT_LABEL: Record<string, string> = {
   pass: '✓ 思路到位 · 已过关',
   partial: '差一点边界 · 补一句就过',
   stuck: '给个启发',
+  gave_up: '已查看参考思路与解析',
 };
 
 export function PracticeListPage() {
   const { setPageContext } = useAskAi();
   const [items, setItems] = useState<PracticeVariantSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [tierFilter, setTierFilter] = useState<'all' | 'basic' | 'deep'>('all');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [err, setErr] = useState('');
+
+  const loadVariants = useCallback(async (targetPage: number, append: boolean, tier: 'all' | 'basic' | 'deep') => {
+    const params = new URLSearchParams({ page: String(targetPage), limit: '50' });
+    if (tier !== 'all') params.set('tier', tier);
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    try {
+      const r = await api<{ items: PracticeVariantSummary[]; total?: number; has_more?: boolean }>(
+        `/practice/variants?${params}`,
+      );
+      setItems((prev) => {
+        if (!append) return r.items;
+        const seen = new Set(prev.map((v) => v.id));
+        return [...prev, ...r.items.filter((v) => !seen.has(v.id))];
+      });
+      setTotal(typeof r.total === 'number' ? r.total : r.items.length);
+      setPage(targetPage);
+      setHasMore(Boolean(r.has_more));
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, []);
 
   useEffect(() => {
     setPageContext({ pageTitle: '变式思路题库' });
-    api<{ items: PracticeVariantSummary[] }>('/practice/variants')
-      .then((r) => setItems(r.items))
-      .catch((e) => setErr((e as Error).message))
-      .finally(() => setLoading(false));
-  }, [setPageContext]);
-
-  const filtered = tierFilter === 'all' ? items : items.filter((it) => it.tier === tierFilter);
+    void loadVariants(1, false, tierFilter);
+  }, [setPageContext, loadVariants, tierFilter]);
 
   return (
     <div className="container page stack" style={{ gap: 20 }}>
@@ -64,7 +92,7 @@ export function PracticeListPage() {
             className={`btn btn-sm ${tierFilter === t ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setTierFilter(t)}
           >
-            {t === 'all' ? `全部 (${items.length})` : t === 'basic' ? '基础讲思路' : '深度变式（支持视频）'}
+            {t === 'all' ? `全部 (${total})` : t === 'basic' ? '基础讲思路' : '深度变式（支持视频）'}
           </button>
         ))}
       </div>
@@ -73,31 +101,45 @@ export function PracticeListPage() {
       {loading ? (
         <div className="loading">加载变式题库中…</div>
       ) : (
-        <div className="rec-grid">
-          {filtered.map((v) => (
-            <article key={v.id} className="rec-card">
-              <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                <span className="caption muted">{v.chapter}</span>
-                <div className="row" style={{ gap: 6 }}>
-                  <span className={`tier-pill tier-${v.tier}`}>{v.tier === 'deep' ? '深度思路' : '轻快思路'}</span>
-                  {v.has_video && <span className="tier-pill tier-video">含视频讲解</span>}
+        <>
+          <div className="rec-grid">
+            {items.map((v) => (
+              <article key={v.id} className="rec-card">
+                <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                  <span className="caption muted">{v.chapter}</span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className={`tier-pill tier-${v.tier}`}>{v.tier === 'deep' ? '深度思路' : '轻快思路'}</span>
+                    {v.has_video && <span className="tier-pill tier-video">含视频讲解</span>}
+                  </div>
                 </div>
-              </div>
-              <div className="title-sm">{v.title}</div>
-              <div className="body-sm muted">
-                <MathText text={v.stem.slice(0, 120)} />
-              </div>
-              <div className="row" style={{ marginTop: 'auto', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="caption muted">
-                  {v.variant_kind === 'followup' ? '隔日变式' : '即时变式'} · {v.origin === 'ai' ? 'AI 专属' : '沪教版精编'}
-                </span>
-                <Link to={`/practice/${v.id}`} className="btn btn-primary btn-sm">
-                  去讲思路
-                </Link>
-              </div>
-            </article>
-          ))}
-        </div>
+                <div className="title-sm">{v.title}</div>
+                <div className="body-sm muted">
+                  <MathText text={v.stem.slice(0, 120)} />
+                </div>
+                <div className="row" style={{ marginTop: 'auto', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="caption muted">
+                    {v.variant_kind === 'followup' ? '隔日变式' : '即时变式'} · {v.origin === 'ai' ? 'AI 专属' : '沪教版精编'}
+                  </span>
+                  <Link to={`/practice/${v.id}`} className="btn btn-primary btn-sm">
+                    去讲思路
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+          {hasMore && (
+            <div style={{ textAlign: 'center', marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={loadingMore}
+                onClick={() => void loadVariants(page + 1, true, tierFilter)}
+              >
+                {loadingMore ? '正在加载更多…' : `加载更多（已显示 ${items.length} / 共 ${total} 道）`}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -111,6 +153,8 @@ export function PracticeSessionPage() {
 
   const [detail, setDetail] = useState<PracticeVariantDetail | null>(null);
   const [turns, setTurns] = useState<PracticeDialogTurn[]>([]);
+  const [hasMoreTurns, setHasMoreTurns] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
@@ -135,8 +179,9 @@ export function PracticeSessionPage() {
       const r = await api<PracticeVariantDetail>(`/practice/variants/${variantId}`);
       setDetail(r);
       setTurns(r.dialog_turns ?? []);
-      setOutcome(null);
-      setExplainPage(r.explain_page ?? null);
+      setHasMoreTurns(Boolean(r.has_more_turns));
+      setOutcome(r.finished ? (r.last_outcome ?? null) : null);
+      setExplainPage(r.explain_page ? sanitizeExplainPage(r.explain_page) : null);
       setActiveVideoStep(0);
       setVideoNotice('');
       setSavedMistakeId(null);
@@ -192,7 +237,7 @@ export function PracticeSessionPage() {
       setTurns((prev) => [...prev, aiTurn]);
       setOutcome(res);
       if (res.explain_page) {
-        setExplainPage(res.explain_page);
+        setExplainPage(sanitizeExplainPage(res.explain_page));
         setActiveVideoStep(0);
       }
       if (res.mastery) {
@@ -226,7 +271,7 @@ export function PracticeSessionPage() {
       ]);
       setOutcome(res);
       if (res.explain_page) {
-        setExplainPage(res.explain_page);
+        setExplainPage(sanitizeExplainPage(res.explain_page));
         setActiveVideoStep(0);
       }
       if (res.mastery) {
@@ -239,6 +284,26 @@ export function PracticeSessionPage() {
     }
   };
 
+  const loadOlderTurns = async () => {
+    if (!detail || loadingOlder || !hasMoreTurns || turns.length === 0) return;
+    const oldestId = turns[0]?.id;
+    if (!oldestId) return;
+    setLoadingOlder(true);
+    try {
+      const r = await api<PracticeVariantDetail>(`/practice/variants/${detail.variant.id}?before_id=${oldestId}&limit=30`);
+      const older = r.dialog_turns ?? [];
+      setTurns((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...older.filter((t) => !seen.has(t.id)), ...prev];
+      });
+      setHasMoreTurns(Boolean(r.has_more_turns));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
   const resetDialog = async () => {
     if (!detail) return;
     try {
@@ -247,6 +312,8 @@ export function PracticeSessionPage() {
         json: { action: 'reset' },
       });
       setTurns([]);
+      setHasMoreTurns(false);
+      setDetail((prev) => (prev ? { ...prev, session_status: 'active', finished: false, last_outcome: null } : prev));
       setOutcome(null);
       setExplainPage(null);
       setSavedMistakeId(null);
@@ -304,7 +371,10 @@ export function PracticeSessionPage() {
         await new Promise((r) => setTimeout(r, 1500));
         const polled = await api<{ job: AiJob }>(`/jobs/${jobId}`);
         if (polled.job.status === 'done') {
-          const parsed = JSON.parse(polled.job.result) as ExplainPageData;
+          const parsed = parseExplainPage(polled.job.result);
+          if (!parsed) {
+            throw new Error('互动讲解数据格式异常，请稍后重试生成');
+          }
           setExplainPage(parsed);
           setActiveVideoStep(0);
           setVideoNotice('');
@@ -332,7 +402,11 @@ export function PracticeSessionPage() {
   if (!detail) return <div className="loading">正在加载变式练习…</div>;
 
   const { variant, knowledge_point } = detail;
-  const isFinished = Boolean(outcome?.finished) || turns.some((t) => t.role === 'assistant' && t.verdict === 'pass');
+  const isFinished =
+    Boolean(outcome?.finished) ||
+    Boolean(detail.finished) ||
+    detail.session_status === 'passed' ||
+    detail.session_status === 'gave_up';
   const quickChips = variant.quick_chips ?? [];
   const textbookEntries = detail.textbook_entries ?? [];
 
@@ -417,6 +491,13 @@ export function PracticeSessionPage() {
             只要核心思路对，立刻过关。
           </div>
 
+          {hasMoreTurns && (
+            <div style={{ textAlign: 'center', marginBottom: 8 }}>
+              <button type="button" className="btn btn-text btn-sm" disabled={loadingOlder} onClick={() => void loadOlderTurns()}>
+                {loadingOlder ? '加载中…' : '加载更早对话记录'}
+              </button>
+            </div>
+          )}
           {turns.map((t) => (
             <div
               key={t.id}
@@ -514,7 +595,7 @@ export function PracticeSessionPage() {
         <section className="card-dark stack" style={{ gap: 12 }}>
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <span className="caption-upper" style={{ color: 'var(--on-dark-soft)', margin: 0 }}>
-              学习档案更新反馈
+              {outcome.is_mock ? '离线模拟演示反馈（不计入正式学习档案）' : '学习档案更新反馈'}
             </span>
             {outcome.mastery && (
               <span className="body-sm" style={{ color: 'var(--accent-amber)', fontWeight: 600 }}>

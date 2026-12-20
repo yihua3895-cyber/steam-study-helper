@@ -28,6 +28,7 @@ export interface MistakeRow {
   pipeline_state: string;
   ai_meta: string;
   paper_candidate_id: number | null;
+  stem_version: number;
   created_at: string;
   updated_at: string;
 }

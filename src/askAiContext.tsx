@@ -1,14 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { useAuth } from './auth';
+import { resolveEffectivePageContext, shouldResetAskAiForUser, type AskAiPageContextData } from './askAiLogic';
 
-export interface AskAiPageContext {
-  pageTitle?: string;
-  mistakeId?: number | null;
-  kpId?: number | null;
-  variantId?: number | null;
-  stepTitle?: string;
-  stepDetail?: string;
-  selectedText?: string;
-}
+export type AskAiPageContext = AskAiPageContextData;
 
 interface AskAiContextValue {
   isOpen: boolean;
@@ -20,27 +15,57 @@ interface AskAiContextValue {
   pendingPrompt: { id: number; text: string; extraCtx?: Partial<AskAiPageContext> } | null;
   consumePendingPrompt: () => void;
   askAbout: (prompt: string, extraCtx?: Partial<AskAiPageContext>) => void;
+  sessionResetKey: number;
 }
 
 const AskAiContext = createContext<AskAiContextValue | null>(null);
 
 export function AskAiProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  const [pageContext, setPageContextState] = useState<AskAiPageContext>({});
+  const [rawPageContext, setRawPageContext] = useState<AskAiPageContext>({});
   const [pendingPrompt, setPendingPrompt] = useState<{
     id: number;
     text: string;
     extraCtx?: Partial<AskAiPageContext>;
   } | null>(null);
+  const [sessionResetKey, setSessionResetKey] = useState(0);
   const seqRef = useRef(1);
+  const prevUserIdRef = useRef<number | null>(user?.id ?? null);
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => setIsOpen(false), []);
   const toggle = useCallback(() => setIsOpen((v) => !v), []);
 
+  // B28: 为页面上下文盖上当前路由戳，路由切换后立即失效，不沿用上一页题目
   const setPageContext = useCallback((ctx: AskAiPageContext) => {
-    setPageContextState(ctx);
+    setRawPageContext({ ...ctx, route: ctx.route ?? pathnameRef.current });
   }, []);
+
+  const pageContext = useMemo(
+    () => resolveEffectivePageContext(rawPageContext, location.pathname),
+    [rawPageContext, location.pathname],
+  );
+
+  // 路由变化时清理不属于新页面的旧上下文
+  useEffect(() => {
+    setRawPageContext((prev) => (prev.route === location.pathname ? prev : {}));
+  }, [location.pathname]);
+
+  // 账号登出或切换时，彻底清空侧栏聊天、上下文和待发提示
+  useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    if (shouldResetAskAiForUser(prevUserIdRef.current, nextUserId)) {
+      prevUserIdRef.current = nextUserId;
+      setIsOpen(false);
+      setRawPageContext({});
+      setPendingPrompt(null);
+      setSessionResetKey((k) => k + 1);
+    }
+  }, [user?.id]);
 
   const askAbout = useCallback((prompt: string, extraCtx?: Partial<AskAiPageContext>) => {
     setIsOpen(true);
@@ -85,6 +110,7 @@ export function AskAiProvider({ children }: { children: ReactNode }) {
         pendingPrompt,
         consumePendingPrompt,
         askAbout,
+        sessionResetKey,
       }}
     >
       {children}

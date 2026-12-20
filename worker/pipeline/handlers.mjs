@@ -1,4 +1,4 @@
-import { config } from '../config.mjs';
+import { getConfig } from '../config.mjs';
 import {
   mockConsolidateMemory,
   mockExplainVariant,
@@ -33,7 +33,13 @@ function createUsageTracker() {
 }
 
 export async function handleTranscribe(baseCtx) {
-  if (config.IS_MOCK) return mockTranscribe(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_VISION_MOCK) return mockTranscribe(baseCtx);
+  if (!cfg.HAS_VISION_MODEL) {
+    throw new Error(
+      '当前仅配置了文本模型，缺少视觉模型通道。请在项目根目录 .dev.vars 中配置 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL（或 GEMINI_API_KEY）后再拍照识题，或直接手动录入题干。',
+    );
+  }
 
   const tracker = createUsageTracker();
   const ctx = { ...baseCtx, recordUsage: tracker.record };
@@ -71,7 +77,8 @@ export async function handleTranscribe(baseCtx) {
 }
 
 export async function handleSolve(baseCtx) {
-  if (config.IS_MOCK) return mockSolve(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_TEXT_MOCK) return mockSolve(baseCtx);
 
   const mistake = baseCtx.job.mistake;
   if (!mistake?.stem?.trim()) {
@@ -134,11 +141,15 @@ export async function handleSolve(baseCtx) {
     }
   }
 
+  const mergedWarnings = [...(solveResult.warnings ?? []), ...finalWarnings];
   const meta = {
     checks: solveResult.checks,
     confidence: solveResult.confidence,
+    verified_by_tools: Boolean(solveResult.verified_by_tools),
+    verification_status: solveResult.verification_status ?? 'unverified',
+    tool_checks_count: Number(solveResult.tool_checks_count ?? 0),
     ...(solveResult.answer_conflict ? { answer_conflict: solveResult.answer_conflict } : {}),
-    ...(finalWarnings.length > 0 ? { warnings: finalWarnings } : {}),
+    ...(mergedWarnings.length > 0 ? { warnings: mergedWarnings } : {}),
     ...(tracker.snapshot() ? { usage: tracker.snapshot() } : {}),
   };
 
@@ -155,7 +166,13 @@ export async function handleSolve(baseCtx) {
 }
 
 export async function handleSegment(baseCtx) {
-  if (config.IS_MOCK) return mockSegment(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_VISION_MOCK) return mockSegment(baseCtx);
+  if (!cfg.HAS_VISION_MODEL) {
+    throw new Error(
+      '当前仅配置了文本模型，缺少视觉模型通道。请在项目根目录 .dev.vars 中配置 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL（或 GEMINI_API_KEY）后再进行整卷切题。',
+    );
+  }
 
   const pages = Array.isArray(baseCtx.job.pages) ? baseCtx.job.pages : [];
   if (pages.length === 0) throw new Error('该试卷批次没有可切分的页面');
@@ -191,7 +208,8 @@ export async function handleSegment(baseCtx) {
 }
 
 export async function handleGenerateVariant(baseCtx) {
-  if (config.IS_MOCK) return mockGenerateVariant(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_TEXT_MOCK) return mockGenerateVariant(baseCtx);
 
   const tracker = createUsageTracker();
   const ctx = { ...baseCtx, recordUsage: tracker.record };
@@ -214,7 +232,8 @@ export async function handleGenerateVariant(baseCtx) {
 }
 
 export async function handleExplainVariant(baseCtx) {
-  if (config.IS_MOCK) return mockExplainVariant(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_TEXT_MOCK) return mockExplainVariant(baseCtx);
 
   const tracker = createUsageTracker();
   const ctx = { ...baseCtx, recordUsage: tracker.record };
@@ -236,7 +255,8 @@ export async function handleExplainVariant(baseCtx) {
 }
 
 export async function handleConsolidateMemory(baseCtx) {
-  if (config.IS_MOCK) return mockConsolidateMemory(baseCtx);
+  const cfg = getConfig();
+  if (cfg.IS_TEXT_MOCK) return mockConsolidateMemory(baseCtx);
 
   const tracker = createUsageTracker();
   const ctx = { ...baseCtx, recordUsage: tracker.record };

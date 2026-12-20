@@ -27,8 +27,45 @@ export const onRequestPut: Handler = async ({ request, env, data, params }) => {
     args.push(body.status as string);
   }
   if ('stem' in body) {
+    const nextStem = str(body.stem, 5000).trim();
     sets.push('stem = ?');
-    args.push(str(body.stem, 5000).trim());
+    args.push(nextStem);
+
+    if (nextStem !== existing.stem.trim()) {
+      const nextStemVersion = (existing.stem_version ?? 1) + 1;
+      const meta = { ...(existing.ai_meta as Record<string, unknown>) };
+      const prevHistory = Array.isArray(meta.stale_history) ? [...meta.stale_history] : [];
+      if (existing.correct_answer || existing.correction || meta.solve) {
+        prevHistory.push({
+          stem_version: existing.stem_version ?? 1,
+          stem: existing.stem,
+          correct_answer: existing.correct_answer,
+          correction: existing.correction,
+          solve: meta.solve ?? null,
+          invalidated_at: new Date().toISOString(),
+        });
+      }
+      delete meta.solve;
+      meta.stale = {
+        reason: 'stem_changed',
+        previous_stem_version: existing.stem_version ?? 1,
+        invalidated_at: new Date().toISOString(),
+      };
+      if (prevHistory.length > 0) {
+        meta.stale_history = prevHistory.slice(-5);
+      }
+
+      sets.push('stem_version = ?');
+      args.push(nextStemVersion);
+      sets.push('correct_answer = ?');
+      args.push('');
+      sets.push('correction = ?');
+      args.push('');
+      sets.push('pipeline_state = ?');
+      args.push(nextStem ? 'needs_review' : 'manual');
+      sets.push('ai_meta = ?');
+      args.push(JSON.stringify(meta));
+    }
   }
   if ('error_causes' in body) {
     const causes = Array.isArray(body.error_causes)

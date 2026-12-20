@@ -1,11 +1,12 @@
 import { error, json, readJson, requireUser, str, type Handler } from '../../../../../server/lib';
 import {
   buildLearnerContext,
+  getVariantState,
   parseVariantRubric,
   recordIdeaCheckAttemptAndUpdateMastery,
   type PracticeVariantRow,
 } from '../../../../../server/archive';
-import { callLlmJson, type ChatMessage } from '../../../../../server/deepseek';
+import { callLlmJson, resolveLlmConfig, type ChatMessage } from '../../../../../server/deepseek';
 import { formatTextbookPrompt } from '../../../../../server/textbook';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
@@ -17,7 +18,10 @@ interface IdeaJudgeResult {
   missing_points?: string[];
 }
 
-function heuristicMockJudge(userText: string, rubric: { key_ideas: string[]; boundary_checks: string[]; reference_solution: string }): IdeaJudgeResult {
+function heuristicMockJudge(
+  userText: string,
+  rubric: { key_ideas: string[]; boundary_checks: string[]; reference_solution: string },
+): IdeaJudgeResult {
   const clean = userText.trim();
   if (/不会|没思路|不知道|忘|放弃|看答案/.test(clean) || clean.length < 4) {
     return {
@@ -30,7 +34,7 @@ function heuristicMockJudge(userText: string, rubric: { key_ideas: string[]; bou
   if (clean.length >= 10) {
     return {
       verdict: 'pass',
-      reply: `思路抓住重点了！（本地模拟判别：未配置 DEEPSEEK_API_KEY）核心转化和方向正确，不用重复算完全部数值，已直接记为通过！`,
+      reply: `思路抓住重点了！（离线模拟演示：未配置模型 API Key，本次仅演示互动流程，不计入正式掌握度）`,
       covered_points: rubric.key_ideas,
       missing_points: [],
     };
@@ -55,25 +59,45 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
     .first<PracticeVariantRow>();
   if (!variant) return error('没有找到这道变式题', 404);
 
-  const body = (await readJson<{ message?: unknown; action?: unknown }>(request)) ?? {};
+  const body = (await readJson<{ message?: unknown; action?: unknown; used_hints?: unknown }>(request)) ?? {};
   const action = typeof body.action === 'string' ? body.action : 'chat';
   const rubric = parseVariantRubric(variant.rubric_json, variant.steps_json);
+  const existingState = await getVariantState(env, user.id, variant.id);
+  const roundStartId = existingState?.active_round_start_turn_id ?? 0;
 
-  // 重置当前变式对话（重新练一遍）
+  // B08/B13: 重置当前展示对话，但不删除历史作答或看解答/受引导证据
   if (action === 'reset') {
-    await env.DB.prepare('DELETE FROM practice_dialog_turns WHERE user_id = ? AND variant_id = ?')
+    const latestTurn = await env.DB.prepare(
+      'SELECT COALESCE(MAX(id), 0) AS max_id FROM practice_dialog_turns WHERE user_id = ? AND variant_id = ?',
+    )
       .bind(user.id, variant.id)
+      .first<{ max_id: number }>();
+    const nextStartId = Math.max(roundStartId, Number(latestTurn?.max_id ?? 0));
+
+    await env.DB.prepare(
+      `INSERT INTO practice_variant_states
+        (user_id, variant_id, session_status, active_round_start_turn_id,
+         has_seen_solution, has_received_guide, has_completed_attempt, last_attempt_id, last_outcome_json, updated_at)
+       VALUES (?, ?, 'active', ?, 0, 0, 0, NULL, '{}', datetime('now'))
+       ON CONFLICT(user_id, variant_id) DO UPDATE SET
+         session_status = 'active',
+         active_round_start_turn_id = excluded.active_round_start_turn_id,
+         updated_at = datetime('now')`,
+    )
+      .bind(user.id, variant.id, nextStartId)
       .run();
-    return json({ ok: true });
+    return json({ ok: true, session_status: 'active' });
   }
 
-  // 直接查看参考思路 / 放弃本题
+  // B13/B08: 主动查看参考思路与解析 -> 显式写入 session_status = 'gave_up' 与持久化看答案证据
   if (action === 'give_up') {
+    const isMockMode = !resolveLlmConfig(env).apiKey;
     const reply = `没关系，看清卡点一样有收获！这道题的核心思路是：${rubric.reference_solution || rubric.key_ideas.join('；')}。建议记下关键边界后，隔天换一道新变式再讲一遍思路。`;
     const masteryResult = await recordIdeaCheckAttemptAndUpdateMastery(env, user.id, variant, {
       passed: false,
       usedGuide: true,
       userSummary: '查看参考思路与解析',
+      isMock: isMockMode,
     });
     await env.DB.prepare(
       `INSERT INTO practice_dialog_turns (user_id, variant_id, attempt_id, role, content, verdict)
@@ -82,28 +106,68 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
       .bind(user.id, variant.id, masteryResult.attempt_id, reply)
       .run();
 
-    return json({
-      verdict: 'stuck',
+    const outcomePayload = {
+      verdict: 'gave_up' as const,
       reply,
-      covered_points: [],
+      covered_points: [] as string[],
       missing_points: [...rubric.key_ideas, ...rubric.boundary_checks],
       reference_solution: rubric.reference_solution,
       mastery: masteryResult.mastery,
-      explain_page: masteryResult.explain_page,
       finished: true,
+      is_mock: isMockMode,
+    };
+
+    await env.DB.prepare(
+      `INSERT INTO practice_variant_states
+        (user_id, variant_id, session_status, active_round_start_turn_id,
+         has_seen_solution, has_received_guide, has_completed_attempt, last_attempt_id, last_outcome_json, updated_at)
+       VALUES (?, ?, 'gave_up', ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id, variant_id) DO UPDATE SET
+         session_status = 'gave_up',
+         has_seen_solution = MAX(has_seen_solution, excluded.has_seen_solution),
+         has_received_guide = MAX(has_received_guide, excluded.has_received_guide),
+         has_completed_attempt = MAX(has_completed_attempt, excluded.has_completed_attempt),
+         last_attempt_id = excluded.last_attempt_id,
+         last_outcome_json = excluded.last_outcome_json,
+         updated_at = datetime('now')`,
+    )
+      .bind(
+        user.id,
+        variant.id,
+        roundStartId,
+        isMockMode ? 0 : 1,
+        isMockMode ? 0 : 1,
+        isMockMode ? 0 : 1,
+        masteryResult.attempt_id,
+        JSON.stringify(outcomePayload),
+      )
+      .run();
+
+    return json({
+      ...outcomePayload,
+      explain_page: masteryResult.explain_page,
     });
   }
 
   const userMessage = str(body.message, 2000).trim();
   if (!userMessage) return error('请先说说你的解题思路');
 
-  const [historyRes, kp, learnerContext] = await Promise.all([
+  // B14: 读取当前轮次最近 20 条消息后再恢复正序，并独立查询整轮是否受过引导（不依赖截断窗口）
+  const [recentHistoryRes, priorGuideRow, kp, learnerContext] = await Promise.all([
     env.DB.prepare(
-      `SELECT role, content, verdict FROM practice_dialog_turns
-       WHERE user_id = ? AND variant_id = ? ORDER BY id ASC LIMIT 20`,
+      `SELECT id, role, content, verdict FROM practice_dialog_turns
+       WHERE user_id = ? AND variant_id = ? AND id > ?
+       ORDER BY id DESC LIMIT 20`,
     )
-      .bind(user.id, variant.id)
-      .all<{ role: 'user' | 'assistant'; content: string; verdict: string }>(),
+      .bind(user.id, variant.id, roundStartId)
+      .all<{ id: number; role: 'user' | 'assistant'; content: string; verdict: string }>(),
+    env.DB.prepare(
+      `SELECT 1 AS hit FROM practice_dialog_turns
+       WHERE user_id = ? AND variant_id = ? AND id > ? AND role = 'assistant' AND verdict IN ('partial', 'stuck')
+       LIMIT 1`,
+    )
+      .bind(user.id, variant.id, roundStartId)
+      .first<{ hit: number }>(),
     env.DB.prepare('SELECT id, book, chapter, section_code, section_name, name FROM knowledge_points WHERE id = ?')
       .bind(variant.kp_id)
       .first<{
@@ -117,8 +181,8 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
     buildLearnerContext(env, user.id, [variant.kp_id]),
   ]);
 
-  const priorTurns = historyRes.results;
-  const hadPriorGuide = priorTurns.some((t) => t.role === 'assistant' && (t.verdict === 'partial' || t.verdict === 'stuck'));
+  const priorTurns = [...recentHistoryRes.results].reverse();
+  const hadPriorGuide = Boolean(priorGuideRow?.hit) || Boolean(body.used_hints);
 
   // 保存学生本轮发言
   await env.DB.prepare(
@@ -156,7 +220,6 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
     .filter(Boolean)
     .join('\n\n');
 
-  // 把历史对话整理进上下文，避免纯文本 assistant 轮次干扰模型的 JSON 输出格式
   const transcriptText =
     priorTurns.length > 0
       ? priorTurns
@@ -179,6 +242,7 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
   ];
 
   let judged: IdeaJudgeResult | null = null;
+  let isMock = false;
   try {
     judged = await callLlmJson<IdeaJudgeResult>(env, {
       messages,
@@ -190,6 +254,7 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
   }
 
   if (!judged) {
+    isMock = true;
     judged = heuristicMockJudge(userMessage, rubric);
   }
 
@@ -209,6 +274,7 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
       passed: true,
       usedGuide: hadPriorGuide,
       userSummary: userMessage,
+      isMock,
     });
   }
 
@@ -219,12 +285,68 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
     .bind(user.id, variant.id, masteryResult?.attempt_id ?? null, reply, verdict)
     .run();
 
+  const outcomePayload =
+    verdict === 'pass'
+      ? {
+          verdict: 'pass' as const,
+          reply,
+          covered_points: coveredPoints,
+          missing_points: missingPoints,
+          finished: true,
+          is_mock: isMock,
+          reference_solution: rubric.reference_solution,
+          mastery: masteryResult?.mastery ?? null,
+        }
+      : null;
+
+  if (verdict === 'pass') {
+    await env.DB.prepare(
+      `INSERT INTO practice_variant_states
+        (user_id, variant_id, session_status, active_round_start_turn_id,
+         has_seen_solution, has_received_guide, has_completed_attempt, last_attempt_id, last_outcome_json, updated_at)
+       VALUES (?, ?, 'passed', ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id, variant_id) DO UPDATE SET
+         session_status = 'passed',
+         has_seen_solution = MAX(has_seen_solution, excluded.has_seen_solution),
+         has_received_guide = MAX(has_received_guide, excluded.has_received_guide),
+         has_completed_attempt = MAX(has_completed_attempt, excluded.has_completed_attempt),
+         last_attempt_id = excluded.last_attempt_id,
+         last_outcome_json = excluded.last_outcome_json,
+         updated_at = datetime('now')`,
+    )
+      .bind(
+        user.id,
+        variant.id,
+        roundStartId,
+        isMock ? 0 : 1,
+        !isMock && hadPriorGuide ? 1 : 0,
+        isMock ? 0 : 1,
+        masteryResult?.attempt_id ?? null,
+        JSON.stringify(outcomePayload),
+      )
+      .run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO practice_variant_states
+        (user_id, variant_id, session_status, active_round_start_turn_id,
+         has_seen_solution, has_received_guide, has_completed_attempt, updated_at)
+       VALUES (?, ?, 'active', ?, 0, ?, 0, datetime('now'))
+       ON CONFLICT(user_id, variant_id) DO UPDATE SET
+         session_status = 'active',
+         has_received_guide = MAX(has_received_guide, excluded.has_received_guide),
+         updated_at = datetime('now')`,
+    )
+      .bind(user.id, variant.id, roundStartId, isMock ? 0 : 1)
+      .run();
+  }
+
   return json({
     verdict,
     reply,
     covered_points: coveredPoints,
     missing_points: missingPoints,
     finished: verdict === 'pass',
+    is_mock: isMock,
     ...(verdict === 'pass'
       ? {
           reference_solution: rubric.reference_solution,

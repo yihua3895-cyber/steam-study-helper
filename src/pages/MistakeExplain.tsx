@@ -49,7 +49,11 @@ export function MistakeExplainPage() {
     );
   }, [mistakeId, setPageContext]);
 
-  const pageData = useMemo(() => (job?.status === 'done' ? parseExplainPage(job.result) : null), [job]);
+  const isStaleJob = Boolean(job?.is_stale);
+  const pageData = useMemo(
+    () => (job?.status === 'done' && !isStaleJob ? parseExplainPage(job.result) : null),
+    [job, isStaleJob],
+  );
 
   useEffect(() => {
     setStepIndex(0);
@@ -125,7 +129,12 @@ export function MistakeExplainPage() {
               )}
               {job?.status === 'failed' && <div className="form-error">{job.error || '生成失败，请重试'}</div>}
               {jobErr && <div className="form-error">{jobErr}</div>}
-              {job?.status === 'done' && !pageData && (
+              {isStaleJob && (
+                <p style={{ margin: 0, color: 'var(--ex-muted)' }}>
+                  题干已修改，历史讲解内容已过期（已归档）。请点击下方按钮按最新题干重新生成互动讲解网页。
+                </p>
+              )}
+              {job?.status === 'done' && !isStaleJob && !pageData && (
                 <>
                   <p style={{ margin: 0, color: 'var(--ex-muted)' }}>
                     这是一条旧版纯文字讲解记录，你可以点击下方按钮重新生成新版互动讲解网页。

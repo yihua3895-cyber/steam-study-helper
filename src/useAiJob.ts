@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AiJob, type AiJobKind } from './api';
+import { computePollBackoffMs } from './pollBackoff';
 
 export const isActiveJob = (job: AiJob | null) => job?.status === 'pending' || job?.status === 'processing';
 
@@ -8,6 +9,7 @@ export function useAiJob(mistakeId: number | undefined, kind: AiJobKind) {
   const [job, setJob] = useState<AiJob | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pollErrors, setPollErrors] = useState(0);
   const [pollTick, setPollTick] = useState(0);
 
   const refresh = useCallback(async () => {
@@ -39,6 +41,8 @@ export function useAiJob(mistakeId: number | undefined, kind: AiJobKind) {
 
   useEffect(() => {
     if (!job || !isActiveJob(job)) return;
+    const delay = computePollBackoffMs(1200, pollErrors);
+    if (delay === null) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -46,17 +50,20 @@ export function useAiJob(mistakeId: number | undefined, kind: AiJobKind) {
         if (cancelled) return;
         setJob(r.job);
         setError('');
+        setPollErrors(0);
       } catch (e) {
         if (cancelled) return;
         setError((e as Error).message);
-        setPollTick((n) => n + 1);
+        setPollErrors((n) => n + 1);
+      } finally {
+        if (!cancelled) setPollTick((n) => n + 1);
       }
-    }, 1200);
+    }, delay);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [job, pollTick]);
+  }, [job, pollErrors, pollTick]);
 
   const start = useCallback(
     async (targetId = mistakeId) => {

@@ -1,13 +1,15 @@
 import { error, json, type Handler } from '../../../../../../../server/lib';
-import { findProcessingJob } from '../../../../../../../server/jobs';
+import { findProcessingJob, readClaimToken } from '../../../../../../../server/jobs';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
 
 /** worker 上传摆正与压缩后的试卷页面图片。 */
 export const onRequestPut: Handler = async ({ request, env, params }) => {
-  const job = await findProcessingJob(env, idOf(params.id));
+  const form = await request.formData().catch(() => null);
+  const claimToken = readClaimToken(request, null, form);
+  const job = await findProcessingJob(env, idOf(params.id), claimToken);
   if (!job || job.kind !== 'segment' || !job.paper_id) {
-    return error('任务不存在或已结束', 409);
+    return error('任务不存在、已结束或领取凭据已失效', 409);
   }
 
   const pageId = idOf(params.pageId);
@@ -16,7 +18,6 @@ export const onRequestPut: Handler = async ({ request, env, params }) => {
     .first<{ id: number }>();
   if (!owned) return error('没有找到该试卷页面', 404);
 
-  const form = await request.formData().catch(() => null);
   const file = form?.get('file');
   if (!file || typeof file === 'string') return error('缺少摆正后的图片文件');
 

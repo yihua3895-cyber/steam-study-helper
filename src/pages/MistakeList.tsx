@@ -12,6 +12,7 @@ import {
   type Status,
 } from '../api';
 import { MathText } from '../components/MathText';
+import { computePollBackoffMs } from '../pollBackoff';
 
 const TABS: { key: '' | Status; label: string }[] = [
   { key: '', label: '全部' },
@@ -43,7 +44,13 @@ export function MistakeListPage() {
   const [query, setQuery] = useState('');
   const [kps, setKps] = useState<KnowledgePoint[]>([]);
   const [items, setItems] = useState<Mistake[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [err, setErr] = useState('');
+  const [pollErrors, setPollErrors] = useState(0);
+  const [pollTick, setPollTick] = useState(0);
 
   useEffect(() => {
     api<{ items: KnowledgePoint[] }>('/knowledge-points').then((r) => setKps(r.items), () => undefined);
@@ -55,34 +62,55 @@ export function MistakeListPage() {
     return () => clearTimeout(t);
   }, [q]);
 
-  const fetchList = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (status) params.set('status', status);
-    if (stateFilter) params.set('state', stateFilter);
-    if (kp) params.set('kp', kp);
-    if (query) params.set('q', query);
-    try {
-      const r = await api<{ items: Mistake[] }>(`/mistakes?${params}`);
-      setItems(r.items);
-      setErr('');
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }, [status, stateFilter, kp, query]);
+  const fetchList = useCallback(
+    async (targetPage = 1, append = false) => {
+      const params = new URLSearchParams();
+      if (status) params.set('status', status);
+      if (stateFilter) params.set('state', stateFilter);
+      if (kp) params.set('kp', kp);
+      if (query) params.set('q', query);
+      params.set('page', String(targetPage));
+      params.set('limit', '50');
+      try {
+        if (append) setLoadingMore(true);
+        const r = await api<{ items: Mistake[]; total?: number; has_more?: boolean }>(`/mistakes?${params}`);
+        setItems((prev) => {
+          if (!append || !prev) return r.items;
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...r.items.filter((m) => !seen.has(m.id))];
+        });
+        setTotal(typeof r.total === 'number' ? r.total : r.items.length);
+        setPage(targetPage);
+        setHasMore(Boolean(r.has_more));
+        setErr('');
+        setPollErrors(0);
+      } catch (e) {
+        setErr((e as Error).message);
+        setPollErrors((n) => n + 1);
+      } finally {
+        setLoadingMore(false);
+        setPollTick((n) => n + 1);
+      }
+    },
+    [status, stateFilter, kp, query],
+  );
 
   useEffect(() => {
-    void fetchList();
+    setPollErrors(0);
+    void fetchList(1, false);
   }, [fetchList]);
 
-  // 列表里有正在识别或解题的题目时，每 2.5 秒自动刷新状态
+  // B27: 列表里有正在识别或解题的题目时自动刷新，暂时性网络失败有限退避而不中断轮询
   useEffect(() => {
     const hasActive = (items ?? []).some(
       (m) => m.pipeline_state === 'transcribing' || m.pipeline_state === 'solving',
     );
     if (!hasActive) return;
-    const t = window.setTimeout(() => void fetchList(), 2500);
+    const delay = computePollBackoffMs(2500, pollErrors);
+    if (delay === null) return;
+    const t = window.setTimeout(() => void fetchList(1, false), delay);
     return () => window.clearTimeout(t);
-  }, [items, fetchList]);
+  }, [items, pollErrors, pollTick, fetchList]);
 
   const filtered = Boolean(status || stateFilter || kp || query);
 
@@ -91,7 +119,7 @@ export function MistakeListPage() {
       <div className="page-head">
         <div>
           <h1 className="display-lg">错题本</h1>
-          <p className="muted">{items ? `共 ${items.length} 道${filtered ? '符合条件的' : ''}错题` : '正在加载…'}</p>
+          <p className="muted">{items ? `共 ${total} 道${filtered ? '符合条件的' : ''}错题` : '正在加载…'}</p>
         </div>
         <div className="row">
           <Link to="/papers/new" className="btn btn-secondary">
@@ -160,7 +188,21 @@ export function MistakeListPage() {
         </div>
       </div>
 
-      {err && <div className="form-error">{err}</div>}
+      {err && (
+        <div className="form-error row" style={{ justifyContent: 'space-between', gap: 12 }}>
+          <span>{err}</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setPollErrors(0);
+              void fetchList();
+            }}
+          >
+            立即重试
+          </button>
+        </div>
+      )}
 
       {items && items.length === 0 && (
         <div className="empty-state">
@@ -180,45 +222,59 @@ export function MistakeListPage() {
       )}
 
       {items && items.length > 0 && (
-        <div className="mistake-grid">
-          {items.map((m) => (
-            <Link key={m.id} to={`/mistakes/${m.id}`} className="mistake-card">
-              {m.image_ids.length > 0 ? (
-                <div className="mistake-thumb">
-                  <img src={imageUrl(m.image_ids[0])} alt="" loading="lazy" />
+        <>
+          <div className="mistake-grid">
+            {items.map((m) => (
+              <Link key={m.id} to={`/mistakes/${m.id}`} className="mistake-card">
+                {m.image_ids.length > 0 ? (
+                  <div className="mistake-thumb">
+                    <img src={imageUrl(m.image_ids[0])} alt="" loading="lazy" />
+                  </div>
+                ) : (
+                  <div className="mistake-thumb empty">错</div>
+                )}
+                <div className="mistake-body">
+                  <div className="row">
+                    <StatusBadge status={m.status} />
+                    {SHOW_PIPELINE_BADGE.has(m.pipeline_state) && (
+                      <span className={`badge badge-state-${m.pipeline_state}`}>
+                        {PIPELINE_STATE_LABEL[m.pipeline_state]}
+                      </span>
+                    )}
+                    <span className="spacer" />
+                    <span className="caption">{formatDate(m.created_at)}</span>
+                  </div>
+                  <h3 className="title-md">{m.source || `错题 #${m.id}`}</h3>
+                  {m.stem && <MathText text={m.stem} className="clamp-3 body-sm" />}
+                  <div className="row" style={{ marginTop: 'auto' }}>
+                    {m.error_causes.map((c) => (
+                      <span key={c} className="badge">
+                        {c}
+                      </span>
+                    ))}
+                    {m.knowledge_points.slice(0, 2).map((k) => (
+                      <span key={k.id} className="badge badge-outline">
+                        {k.chapter}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              ) : (
-                <div className="mistake-thumb empty">错</div>
-              )}
-              <div className="mistake-body">
-                <div className="row">
-                  <StatusBadge status={m.status} />
-                  {SHOW_PIPELINE_BADGE.has(m.pipeline_state) && (
-                    <span className={`badge badge-state-${m.pipeline_state}`}>
-                      {PIPELINE_STATE_LABEL[m.pipeline_state]}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                  <span className="caption">{formatDate(m.created_at)}</span>
-                </div>
-                <h3 className="title-md">{m.source || `错题 #${m.id}`}</h3>
-                {m.stem && <MathText text={m.stem} className="clamp-3 body-sm" />}
-                <div className="row" style={{ marginTop: 'auto' }}>
-                  {m.error_causes.map((c) => (
-                    <span key={c} className="badge">
-                      {c}
-                    </span>
-                  ))}
-                  {m.knowledge_points.slice(0, 2).map((k) => (
-                    <span key={k.id} className="badge badge-outline">
-                      {k.chapter}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+              </Link>
+            ))}
+          </div>
+          {hasMore && (
+            <div style={{ textAlign: 'center', marginTop: 24 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={loadingMore}
+                onClick={() => void fetchList(page + 1, true)}
+              >
+                {loadingMore ? '正在加载更多…' : `加载更多（已显示 ${items.length} / 共 ${total} 道）`}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

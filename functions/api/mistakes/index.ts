@@ -38,12 +38,34 @@ export const onRequestGet: Handler = async ({ request, env, data }) => {
     args.push(like, like, like);
   }
 
-  const { results } = await env.DB.prepare(
-    `SELECT m.* FROM mistakes m WHERE ${where.join(' AND ')} ORDER BY m.created_at DESC, m.id DESC LIMIT 200`,
-  )
-    .bind(...args)
-    .all<MistakeRow>();
-  return json({ items: await loadMistakes(env, user.id, results) });
+  // B23: 筛选在分页前执行，返回稳定排序的分页切片与匹配总数
+  const pageRaw = Number(url.searchParams.get('page'));
+  const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+  const limitRaw = Number(url.searchParams.get('limit'));
+  const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(200, limitRaw) : 50;
+  const offset = (page - 1) * limit;
+
+  const whereSql = where.join(' AND ');
+  const [countRow, listRes] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM mistakes m WHERE ${whereSql}`)
+      .bind(...args)
+      .first<{ total: number }>(),
+    env.DB.prepare(
+      `SELECT m.* FROM mistakes m WHERE ${whereSql} ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`,
+    )
+      .bind(...args, limit, offset)
+      .all<MistakeRow>(),
+  ]);
+
+  const total = Number(countRow?.total ?? 0);
+  const items = await loadMistakes(env, user.id, listRes.results);
+  return json({
+    items,
+    total,
+    page,
+    limit,
+    has_more: offset + items.length < total,
+  });
 };
 
 export const onRequestPost: Handler = async ({ request, env, data }) => {

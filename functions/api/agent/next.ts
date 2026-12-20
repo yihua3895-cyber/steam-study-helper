@@ -1,5 +1,5 @@
 import { json, type Handler } from '../../../server/lib';
-import { claimNextJob, finishJob, jobView } from '../../../server/jobs';
+import { agentJobView, claimNextJob, finishJob } from '../../../server/jobs';
 import { findOwnMistake, listKnowledgePoints } from '../../../server/mistakes';
 import { buildLearnerContext, parseVariantRubric, parseVariantSteps, type PracticeVariantRow } from '../../../server/archive';
 import { getProfileSynthesis, listMemoryFacts } from '../../../server/memory';
@@ -11,14 +11,14 @@ export const onRequestGet: Handler = async ({ env }) => {
 
   if (job.kind === 'segment') {
     if (!job.paper_id) {
-      await finishJob(env, job.id, 'failed', '', '切题任务缺少关联的试卷批次');
+      await finishJob(env, job.id, 'failed', '', '切题任务缺少关联的试卷批次', job.claim_token);
       return json({ job: null });
     }
     const paper = await env.DB.prepare('SELECT * FROM paper_imports WHERE id = ? AND user_id = ?')
       .bind(job.paper_id, job.user_id)
       .first<PaperImportRow>();
     if (!paper) {
-      await finishJob(env, job.id, 'failed', '', '试卷批次不存在或已被删除');
+      await finishJob(env, job.id, 'failed', '', '试卷批次不存在或已被删除', job.claim_token);
       return json({ job: null });
     }
     const { results: pages } = await env.DB.prepare(
@@ -33,7 +33,7 @@ export const onRequestGet: Handler = async ({ env }) => {
       .bind(job.paper_id, job.user_id)
       .run();
 
-    return json({ job: { ...jobView(job), paper, pages } });
+    return json({ job: { ...agentJobView(job), paper, pages } });
   }
 
   if (job.kind === 'consolidate_memory') {
@@ -84,9 +84,17 @@ export const onRequestGet: Handler = async ({ env }) => {
       listKnowledgePoints(env),
     ]);
 
+    // B21: 领取整理任务时记录本次处理的 pending_l1_count 快照，完成时仅扣减该快照值
+    await env.DB.prepare(
+      `UPDATE ai_jobs SET request_meta = ?
+       WHERE id = ? AND status = 'processing' AND (claim_token = '' OR claim_token = ?)`,
+    )
+      .bind(JSON.stringify({ snapshot_pending_l1: synthesis.pending_l1_count }), job.id, job.claim_token)
+      .run();
+
     return json({
       job: {
-        ...jobView(job),
+        ...agentJobView(job),
         existing_facts: existingFacts,
         current_synthesis: synthesis,
         recent_mistakes: mistakesRes.results,
@@ -106,19 +114,27 @@ export const onRequestGet: Handler = async ({ env }) => {
       : mistake?.knowledge_points?.[0] ?? null;
 
     if (!kp) {
-      await finishJob(env, job.id, 'failed', '', '变式生成任务缺少关联的知识点');
+      await finishJob(env, job.id, 'failed', '', '变式生成任务缺少关联的知识点', job.claim_token);
       return json({ job: null });
     }
     const learner_context = await buildLearnerContext(env, job.user_id, [kp.id]);
     let requestMeta: Record<string, unknown> = {};
     try {
-      requestMeta = JSON.parse(job.stage_log || '{}');
+      const parsedMeta = JSON.parse(job.request_meta || '{}');
+      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta) && Object.keys(parsedMeta).length > 0) {
+        requestMeta = parsedMeta as Record<string, unknown>;
+      } else {
+        const legacy = JSON.parse(job.stage_log || '{}');
+        if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+          requestMeta = legacy as Record<string, unknown>;
+        }
+      }
     } catch {
       requestMeta = {};
     }
     return json({
       job: {
-        ...jobView(job),
+        ...agentJobView(job),
         knowledge_point: kp,
         mistake,
         learner_context,
@@ -129,7 +145,7 @@ export const onRequestGet: Handler = async ({ env }) => {
 
   if (job.kind === 'explain_variant') {
     if (!job.variant_id) {
-      await finishJob(env, job.id, 'failed', '', '变式视频讲解任务缺少关联的变式题');
+      await finishJob(env, job.id, 'failed', '', '变式视频讲解任务缺少关联的变式题', job.claim_token);
       return json({ job: null });
     }
     const variant = await env.DB.prepare(
@@ -138,7 +154,7 @@ export const onRequestGet: Handler = async ({ env }) => {
       .bind(job.variant_id, job.user_id)
       .first<PracticeVariantRow>();
     if (!variant) {
-      await finishJob(env, job.id, 'failed', '', '变式题不存在或无权访问');
+      await finishJob(env, job.id, 'failed', '', '变式题不存在或无权访问', job.claim_token);
       return json({ job: null });
     }
     const kp = await env.DB.prepare('SELECT id, chapter, name FROM knowledge_points WHERE id = ?')
@@ -147,7 +163,7 @@ export const onRequestGet: Handler = async ({ env }) => {
     const learner_context = await buildLearnerContext(env, job.user_id, [variant.kp_id]);
     return json({
       job: {
-        ...jobView(job),
+        ...agentJobView(job),
         variant: {
           id: variant.id,
           kp_id: variant.kp_id,
@@ -164,13 +180,13 @@ export const onRequestGet: Handler = async ({ env }) => {
   }
 
   if (!job.mistake_id) {
-    await finishJob(env, job.id, 'failed', '', '任务缺少关联的错题');
+    await finishJob(env, job.id, 'failed', '', '任务缺少关联的错题', job.claim_token);
     return json({ job: null });
   }
 
   const mistake = await findOwnMistake(env, job.user_id, job.mistake_id);
   if (!mistake) {
-    await finishJob(env, job.id, 'failed', '', '错题不存在或已被删除');
+    await finishJob(env, job.id, 'failed', '', '错题不存在或已被删除', job.claim_token);
     return json({ job: null });
   }
   const knowledge_points = await listKnowledgePoints(env);
@@ -182,5 +198,5 @@ export const onRequestGet: Handler = async ({ env }) => {
           mistake.knowledge_points.map((k) => k.id),
         )
       : undefined;
-  return json({ job: { ...jobView(job), mistake, knowledge_points, learner_context } });
+  return json({ job: { ...agentJobView(job), mistake, knowledge_points, learner_context } });
 };

@@ -70,23 +70,45 @@ export const onRequestPost: Handler = async ({ request, env, data }) => {
 
   const tier = body.tier === 'deep' ? 'deep' : 'basic';
   const variantKind = body.variant_kind === 'followup' ? 'followup' : 'immediate';
+  const reqMeta = JSON.stringify({ tier, variant_kind: variantKind, mistake_id: mistakeId });
 
-  const active = await env.DB.prepare(
-    `SELECT id FROM ai_jobs
+  const { results: activeList } = await env.DB.prepare(
+    `SELECT id, mistake_id, request_meta, stage_log FROM ai_jobs
      WHERE user_id = ? AND kp_id = ? AND kind = 'generate_variant' AND status IN ('pending', 'processing')
-     ORDER BY id DESC LIMIT 1`,
+     ORDER BY id DESC`,
   )
     .bind(user.id, kpId)
-    .first<{ id: number }>();
-  if (active) {
-    const existing = await findOwnJob(env, user.id, active.id);
+    .all<{ id: number; mistake_id: number | null; request_meta: string; stage_log: string }>();
+
+  const matchedActive = activeList.find((row) => {
+    if ((row.mistake_id ?? null) !== mistakeId) return false;
+    let parsed: Record<string, unknown> = {};
+    try {
+      const m = JSON.parse(row.request_meta || '{}');
+      if (m && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).length > 0) {
+        parsed = m as Record<string, unknown>;
+      } else {
+        const legacy = JSON.parse(row.stage_log || '{}');
+        if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+          parsed = legacy as Record<string, unknown>;
+        }
+      }
+    } catch {
+      parsed = {};
+    }
+    const rowTier = parsed.tier === 'deep' ? 'deep' : 'basic';
+    const rowKind = parsed.variant_kind === 'followup' ? 'followup' : 'immediate';
+    return rowTier === tier && rowKind === variantKind;
+  });
+
+  if (matchedActive) {
+    const existing = await findOwnJob(env, user.id, matchedActive.id);
     return json({ job: existing ? jobView(existing) : null, created: false });
   }
 
-  const reqMeta = JSON.stringify({ tier, variant_kind: variantKind });
   const inserted = await env.DB.prepare(
-    `INSERT INTO ai_jobs (user_id, mistake_id, kp_id, kind, status, stage_log)
-     VALUES (?, ?, ?, 'generate_variant', 'pending', ?)`,
+    `INSERT INTO ai_jobs (user_id, mistake_id, kp_id, kind, status, request_meta, stage_log)
+     VALUES (?, ?, ?, 'generate_variant', 'pending', ?, '[]')`,
   )
     .bind(user.id, mistakeId, kpId, reqMeta)
     .run();

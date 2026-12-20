@@ -8,6 +8,7 @@ import {
   type PaperCandidate,
   type PaperDetail,
 } from '../api';
+import { computePollBackoffMs } from '../pollBackoff';
 
 function stageText(stage: string, status: string | undefined): string {
   if (status === 'pending') return '等待本地 worker 领取切题任务…';
@@ -27,6 +28,8 @@ export function PaperSelectPage() {
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [pollErrors, setPollErrors] = useState(0);
+  const [pollTick, setPollTick] = useState(0);
   const pollRef = useRef<number | null>(null);
 
   const load = useCallback(async () => {
@@ -35,26 +38,33 @@ export function PaperSelectPage() {
       const data = await api<PaperDetail>(`/papers/${paperId}`);
       setDetail(data);
       setErr('');
+      setPollErrors(0);
     } catch (e) {
       setErr((e as Error).message);
+      setPollErrors((n) => n + 1);
+    } finally {
+      setPollTick((n) => n + 1);
     }
   }, [paperId]);
 
   useEffect(() => {
     setInitializedSelection(false);
     setSelected(new Set());
+    setPollErrors(0);
     void load();
   }, [load]);
 
-  // 切题进行中自动轮询
+  // B27: 切题进行中自动轮询，遇到暂时性网络错误时有限指数退避，不永久卡死
   useEffect(() => {
     const st = detail?.paper.status;
     if (st !== 'uploaded' && st !== 'segmenting') return;
-    pollRef.current = window.setTimeout(() => void load(), 1200);
+    const delay = computePollBackoffMs(1200, pollErrors);
+    if (delay === null) return;
+    pollRef.current = window.setTimeout(() => void load(), delay);
     return () => {
       if (pollRef.current) window.clearTimeout(pollRef.current);
     };
-  }, [detail, load]);
+  }, [detail, pollErrors, pollTick, load]);
 
   // 切题完成首次加载时，自动预勾所有疑似错题（不限数量）
   useEffect(() => {
@@ -106,10 +116,28 @@ export function PaperSelectPage() {
     setSubmitting(true);
     setErr('');
     try {
-      const res = await api<{ mistake_ids: number[] }>(`/papers/${detail.paper.id}/select`, {
+      const res = await api<{
+        mistake_ids: number[];
+        failed_count?: number;
+        results?: { candidate_id: number; label: string; status: string; mistake_id: number | null; error?: string }[];
+      }>(`/papers/${detail.paper.id}/select`, {
         method: 'POST',
         json: { candidate_ids: [...selected] },
       });
+      const failedItems = (res.results ?? []).filter((r) => r.status === 'failed');
+      if (failedItems.length > 0 || (res.failed_count ?? 0) > 0) {
+        const failedIds = new Set(failedItems.map((f) => f.candidate_id));
+        setSelected(failedIds);
+        await load();
+        const reasonSummary = failedItems
+          .map((f) => `${f.label || `候选题 #${f.candidate_id}`}（${f.error || '导入失败'}）`)
+          .join('；');
+        setErr(
+          `成功导入 ${res.mistake_ids.length} 道，另有 ${failedItems.length} 道失败：${reasonSummary}。未完成项已保留勾选，可修复后单独重试。`,
+        );
+        setSubmitting(false);
+        return;
+      }
       navigate(`/mistakes?imported=${res.mistake_ids.length}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -167,8 +195,20 @@ export function PaperSelectPage() {
       </div>
 
       {err && (
-        <div className="form-error" style={{ marginBottom: 20 }}>
-          {err}
+        <div className="form-error row" style={{ marginBottom: 20, justifyContent: 'space-between', gap: 12 }}>
+          <span>{err}</span>
+          {isWorking && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setPollErrors(0);
+                void load();
+              }}
+            >
+              立即重试
+            </button>
+          )}
         </div>
       )}
 

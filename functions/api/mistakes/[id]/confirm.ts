@@ -14,14 +14,44 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
   const stem = str(body?.stem, 5000).trim();
   if (!stem) return error('请先核对并填写题干');
 
-  await env.DB.prepare(
-    `UPDATE mistakes SET stem = ?, pipeline_state = 'solving', updated_at = datetime('now')
-     WHERE id = ? AND user_id = ?`,
-  )
-    .bind(stem, id, user.id)
-    .run();
+  const stemChanged = stem !== existing.stem.trim();
+  const nextStemVersion = stemChanged ? (existing.stem_version ?? 1) + 1 : (existing.stem_version ?? 1);
 
-  const created = await createJob(env, user.id, id, 'solve');
+  if (stemChanged) {
+    const meta = { ...(existing.ai_meta as Record<string, unknown>) };
+    const prevHistory = Array.isArray(meta.stale_history) ? [...meta.stale_history] : [];
+    if (existing.correct_answer || existing.correction || meta.solve) {
+      prevHistory.push({
+        stem_version: existing.stem_version ?? 1,
+        stem: existing.stem,
+        correct_answer: existing.correct_answer,
+        correction: existing.correction,
+        solve: meta.solve ?? null,
+        invalidated_at: new Date().toISOString(),
+      });
+    }
+    delete meta.solve;
+    delete meta.stale;
+    if (prevHistory.length > 0) meta.stale_history = prevHistory.slice(-5);
+
+    await env.DB.prepare(
+      `UPDATE mistakes
+       SET stem = ?, stem_version = ?, correct_answer = '', correction = '', pipeline_state = 'solving',
+           ai_meta = ?, updated_at = datetime('now')
+       WHERE id = ? AND user_id = ?`,
+    )
+      .bind(stem, nextStemVersion, JSON.stringify(meta), id, user.id)
+      .run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE mistakes SET stem = ?, pipeline_state = 'solving', updated_at = datetime('now')
+       WHERE id = ? AND user_id = ?`,
+    )
+      .bind(stem, id, user.id)
+      .run();
+  }
+
+  const created = await createJob(env, user.id, id, 'solve', nextStemVersion);
   if (!created) return error('创建解题任务失败', 500);
 
   return json({

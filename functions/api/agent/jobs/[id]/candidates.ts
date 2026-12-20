@@ -1,16 +1,17 @@
 import { error, json, str, type Handler } from '../../../../../server/lib';
-import { findProcessingJob } from '../../../../../server/jobs';
+import { findProcessingJob, readClaimToken } from '../../../../../server/jobs';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
 
 /** worker 上传单道候选题的裁切图与元数据。 */
 export const onRequestPost: Handler = async ({ request, env, params }) => {
-  const job = await findProcessingJob(env, idOf(params.id));
+  const form = await request.formData().catch(() => null);
+  const claimToken = readClaimToken(request, null, form);
+  const job = await findProcessingJob(env, idOf(params.id), claimToken);
   if (!job || job.kind !== 'segment' || !job.paper_id) {
-    return error('任务不存在或已结束', 409);
+    return error('任务不存在、已结束或领取凭据已失效', 409);
   }
 
-  const form = await request.formData().catch(() => null);
   const file = form?.get('file');
   const metaRaw = form?.get('meta');
   if (!file || typeof file === 'string') return error('缺少候选题裁切图');

@@ -9,7 +9,8 @@
     "build": "vite build",
     "db:init": "wrangler d1 migrations apply steam-db --local && wrangler d1 execute steam-db --local --file seed/seed.sql",
     "ai:worker": "node worker/index.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.functions.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.functions.json --noEmit",
+    "test": "node --import ./tests/helpers/ts-loader.mjs --test tests/*.test.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.0",

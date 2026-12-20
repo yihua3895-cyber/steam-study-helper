@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAskAi, type AskAiPageContext } from '../askAiContext';
+import { resolveMessageSaveKpId, type AskAiMessageOrigin } from '../askAiLogic';
 import { MathText } from './MathText';
 import '../styles/archive.css';
 
@@ -11,6 +12,7 @@ interface ChatMsg {
   content: string;
   streaming?: boolean;
   saved?: boolean;
+  sourceContext?: AskAiMessageOrigin;
 }
 
 const STARTER_PROMPTS_DEFAULT = [
@@ -21,7 +23,7 @@ const STARTER_PROMPTS_DEFAULT = [
 
 export function AskAiSidebar() {
   const location = useLocation();
-  const { isOpen, open, close, pageContext, pendingPrompt, consumePendingPrompt } = useAskAi();
+  const { isOpen, open, close, pageContext, pendingPrompt, consumePendingPrompt, sessionResetKey } = useAskAi();
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
@@ -31,6 +33,19 @@ export function AskAiSidebar() {
   const msgSeq = useRef(1);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 路由切换时清理步骤级额外上下文
+  useEffect(() => {
+    setActiveExtraCtx(undefined);
+  }, [location.pathname]);
+
+  // 账号切换或登出时清空侧栏对话历史与输入
+  useEffect(() => {
+    setMessages([]);
+    setInput('');
+    setActiveExtraCtx(undefined);
+    setErr('');
+  }, [sessionResetKey]);
 
   useEffect(() => {
     if (isOpen) {
@@ -51,19 +66,31 @@ export function AskAiSidebar() {
       setBusy(true);
       if (extraCtx) setActiveExtraCtx(extraCtx);
 
-      const userMsg: ChatMsg = { id: msgSeq.current++, role: 'user', content: clean };
+      const mergedCtx: AskAiPageContext = {
+        ...pageContext,
+        ...(extraCtx || {}),
+      };
+      const origin: AskAiMessageOrigin = {
+        kpId: mergedCtx.kpId ?? null,
+        pageTitle: mergedCtx.pageTitle || '学习工作台',
+        route: location.pathname,
+      };
+
+      const userMsg: ChatMsg = { id: msgSeq.current++, role: 'user', content: clean, sourceContext: origin };
       const assistantId = msgSeq.current++;
-      const assistantPlaceholder: ChatMsg = { id: assistantId, role: 'assistant', content: '', streaming: true };
+      const assistantPlaceholder: ChatMsg = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        streaming: true,
+        sourceContext: origin,
+      };
 
       const historyToSend = [...messages, userMsg].slice(-10).map((m) => ({ role: m.role, content: m.content }));
       setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
       setInput('');
 
       try {
-        const mergedCtx: AskAiPageContext = {
-          ...pageContext,
-          ...(extraCtx || {}),
-        };
         const res = await fetch('/api/ai/ask', {
           method: 'POST',
           credentials: 'same-origin',
@@ -151,7 +178,8 @@ export function AskAiSidebar() {
         json: {
           statement: snippet,
           category: 'habit',
-          kp_id: pageContext.kpId ?? null,
+          // B28: 按该消息原始上下文保存归属知识点，切到其他页面后不会写错 kp_id
+          kp_id: resolveMessageSaveKpId(msg.sourceContext),
         },
       });
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m)));
@@ -246,6 +274,11 @@ export function AskAiSidebar() {
         ) : (
           messages.map((m) => (
             <div key={m.id} className={`chat-bubble role-${m.role}`}>
+              {m.sourceContext && m.sourceContext.route !== location.pathname && (
+                <div className="caption muted" style={{ marginBottom: 4 }}>
+                  来源：{m.sourceContext.pageTitle}
+                </div>
+              )}
               {m.role === 'assistant' ? (
                 <div className="stack" style={{ gap: 8 }}>
                   <div style={{ whiteSpace: 'pre-wrap' }}>
