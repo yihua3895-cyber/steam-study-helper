@@ -848,7 +848,7 @@ main {
 }
 .pipeline-step.done .pipeline-step-dot {
   background: var(--success);
-  color: #fff;
+  color: var(--on-primary);
 }
 .pipeline-bar {
   height: 6px;
@@ -913,7 +913,7 @@ main {
   left: 6px;
   top: 6px;
   background: rgba(20, 20, 19, 0.78);
-  color: #fff;
+  color: var(--on-primary);
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 6px;
@@ -931,7 +931,7 @@ main {
   height: 24px;
   border-radius: 6px;
   background: rgba(20, 20, 19, 0.78);
-  color: #fff;
+  color: var(--on-primary);
   border: 0;
   cursor: pointer;
   font-size: 12px;

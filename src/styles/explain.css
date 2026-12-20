@@ -31,6 +31,22 @@
   --v-pill: rgba(20, 20, 19, 0.06);
   --v-fill: rgba(204, 120, 92, 0.26);
 
+  /* 让讲解页内的全局组件（例如问问 AI 侧栏）继承同一套令牌。 */
+  --canvas: var(--ex-bg);
+  --surface-soft: var(--ex-panel);
+  --surface-card: var(--ex-card);
+  --surface-white: #ffffff;
+  --ink: var(--ex-ink);
+  --body: var(--ex-text);
+  --body-strong: var(--ex-strong);
+  --muted: var(--ex-muted);
+  --muted-soft: var(--ex-soft);
+  --hairline: var(--ex-line);
+  --hairline-soft: var(--ex-line-soft);
+  --primary: var(--ex-primary);
+  --primary-active: var(--ex-primary-active);
+  --on-primary: var(--ex-on-primary);
+
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -75,6 +91,7 @@
   --v-accent: #e0957a;
   --v-pill: rgba(250, 249, 245, 0.09);
   --v-fill: rgba(204, 120, 92, 0.36);
+  --surface-white: var(--ex-card);
   color-scheme: dark;
 }
 

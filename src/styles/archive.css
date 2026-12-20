@@ -91,7 +91,7 @@
 }
 
 .rec-card {
-  background: #fff;
+  background: var(--surface-white);
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   padding: 18px 20px;
@@ -126,7 +126,7 @@
 .kp-tile {
   text-align: left;
   width: 100%;
-  background: #fff;
+  background: var(--surface-white);
   border: 1px solid var(--hairline);
   border-radius: var(--r-md);
   padding: 14px 16px;
@@ -215,7 +215,7 @@
   border-radius: var(--r-md);
   padding: 12px 14px;
   cursor: pointer;
-  background: #fff;
+  background: var(--surface-white);
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -234,7 +234,7 @@
 }
 
 .step-card {
-  background: #fff;
+  background: var(--surface-white);
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   padding: 20px 22px;
@@ -278,7 +278,7 @@
 
 .option-btn:hover:not(:disabled) {
   border-color: var(--primary);
-  background: #fff;
+  background: var(--surface-white);
 }
 
 .option-btn.selected {
@@ -312,7 +312,7 @@
 
 .option-btn.selected .option-key {
   background: var(--primary);
-  color: #fff;
+  color: var(--on-primary);
 }
 
 .hint-box {
@@ -334,7 +334,7 @@
 
 /* 对话式「讲思路」变式界面 */
 .idea-chat-box {
-  background: #fff;
+  background: var(--surface-white);
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   display: flex;
@@ -362,7 +362,7 @@
 
 .chat-bubble.role-assistant {
   align-self: flex-start;
-  background: #fff;
+  background: var(--surface-white);
   border: 1px solid var(--hairline);
   color: var(--ink);
 }
@@ -388,7 +388,7 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 12px 18px 0;
-  background: #fff;
+  background: var(--surface-white);
   border-top: 1px solid var(--hairline-soft);
 }
 
@@ -405,12 +405,12 @@
 
 .idea-chip:hover {
   border-color: var(--primary);
-  background: #fff;
+  background: var(--surface-white);
 }
 
 .idea-composer {
   padding: 14px 18px 18px;
-  background: #fff;
+  background: var(--surface-white);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -442,7 +442,7 @@
   border-left: 3px solid var(--accent-teal);
   border-radius: var(--r-md);
   padding: 12px 14px;
-  background: #fff;
+  background: var(--surface-white);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -513,7 +513,7 @@ body.ask-ai-open .ex-wrap {
 .ask-ai-head {
   padding: 14px 16px;
   border-bottom: 1px solid var(--hairline);
-  background: #fff;
+  background: var(--surface-white);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -544,7 +544,7 @@ body.ask-ai-open .ex-wrap {
 .ask-ai-foot {
   padding: 12px 14px;
   border-top: 1px solid var(--hairline);
-  background: #fff;
+  background: var(--surface-white);
   display: flex;
   flex-direction: column;
   gap: 8px;
