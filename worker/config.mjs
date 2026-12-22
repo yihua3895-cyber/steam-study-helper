@@ -49,7 +49,7 @@ export function resolveChannelsFromEnv(envObj = process.env) {
   const visionModel = (envObj.VISION_MODEL || envObj.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
   const HAS_TEXT_MODEL = Boolean(apiKey);
-  const HAS_VISION_MODEL = Boolean(visionApiKey && !/deepseek\.com/i.test(visionBaseUrl));
+  const HAS_VISION_MODEL = Boolean(visionApiKey);
   const IS_TEXT_MOCK = !HAS_TEXT_MODEL;
   // 只有文本和视觉都未配置时才走离线模拟视觉；若只配了文本模型，视觉任务应明确提示缺视觉通道而非悄悄走模拟
   const IS_VISION_MOCK = !HAS_VISION_MODEL && !HAS_TEXT_MODEL;

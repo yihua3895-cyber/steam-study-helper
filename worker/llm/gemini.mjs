@@ -50,9 +50,9 @@ export async function chatCompletion({
   const resolvedModel = model || (needsVision ? cfg.VISION_MODEL : cfg.LLM_MODEL);
   const resolvedApiKey = apiKey || (needsVision ? cfg.VISION_API_KEY : cfg.LLM_API_KEY);
 
-  if (needsVision && (!resolvedApiKey || /deepseek\.com/i.test(resolvedBaseUrl))) {
+  if (needsVision && !resolvedApiKey) {
     throw new Error(
-      '当前未配置可用的视觉模型通道，请在项目根目录 .dev.vars 中配置 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL（如通义千问 VL 或 Gemini），或直接手动输入题干。',
+      '当前未配置可用的视觉模型通道，请在项目根目录 .dev.vars 中配置 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL（如 DeepSeek 多模态、通义千问 VL 或 Gemini），或直接手动输入题干。',
     );
   }
   if (!resolvedApiKey) {

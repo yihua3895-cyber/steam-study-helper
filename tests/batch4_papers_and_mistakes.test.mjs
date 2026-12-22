@@ -289,6 +289,20 @@ test('B29: text and vision model channels are determined independently across al
   assert.equal(both.IS_TEXT_MOCK, false);
   assert.equal(both.IS_VISION_MOCK, false);
 
+  // 5. DeepSeek explicitly configured as both text and vision -> both REAL
+  const deepseekMultimodal = resolveChannelsFromEnv({
+    DEEPSEEK_API_KEY: 'ds-123',
+    DEEPSEEK_BASE_URL: 'https://api.deepseek.com',
+    DEEPSEEK_MODEL: 'deepseek-chat',
+    VISION_API_KEY: 'ds-123',
+    VISION_BASE_URL: 'https://api.deepseek.com',
+    VISION_MODEL: 'deepseek-chat',
+  });
+  assert.equal(deepseekMultimodal.HAS_TEXT_MODEL, true);
+  assert.equal(deepseekMultimodal.HAS_VISION_MODEL, true);
+  assert.equal(deepseekMultimodal.IS_TEXT_MOCK, false);
+  assert.equal(deepseekMultimodal.IS_VISION_MOCK, false);
+
   // Verify handleTranscribe throws clear project-root .dev.vars message when text-only is configured
   const { handleTranscribe } = await import('../worker/pipeline/handlers.mjs');
   const saved = {
