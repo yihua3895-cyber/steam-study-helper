@@ -122,11 +122,8 @@ export function MistakeListPage() {
           <p className="muted">{items ? `共 ${total} 道${filtered ? '符合条件的' : ''}错题` : '正在加载…'}</p>
         </div>
         <div className="row">
-          <Link to="/papers/new" className="btn btn-secondary">
-            传整张试卷
-          </Link>
-          <Link to="/mistakes/new" className="btn btn-primary">
-            拍单题
+          <Link to="/capture" className="btn btn-primary">
+            拍照录题
           </Link>
         </div>
       </div>
@@ -134,7 +131,7 @@ export function MistakeListPage() {
       {importedCount > 0 && (
         <div className="banner-info row" style={{ marginBottom: 20 }}>
           <span>
-            已从整卷导入 <strong>{importedCount}</strong> 道错题，Agent 正在后台识别题干。识别完成后可点「待核对」逐题确认。
+            已成功导入 <strong>{importedCount}</strong> 道错题，Agent 正在后台识别题干。识别完成后可点「待核对」逐题确认。
           </span>
           <span className="spacer" />
           <button
@@ -210,11 +207,8 @@ export function MistakeListPage() {
           <p className="muted">{filtered ? '换个筛选条件试试。' : '把最近做错的一道题或整张试卷拍下来，从这里开始。'}</p>
           {!filtered && (
             <div className="row" style={{ justifyContent: 'center' }}>
-              <Link to="/mistakes/new" className="btn btn-primary">
-                拍第一道错题
-              </Link>
-              <Link to="/papers/new" className="btn btn-secondary">
-                传整张试卷
+              <Link to="/capture" className="btn btn-primary">
+                开始拍照录题
               </Link>
             </div>
           )}

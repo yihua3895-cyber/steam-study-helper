@@ -18,7 +18,7 @@
   height: 10px;
   border-radius: var(--r-pill);
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--mastery-track);
   gap: 2px;
   margin: 14px 0 18px;
 }
@@ -26,7 +26,7 @@
 .mastery-seg-mastered { background: var(--success); }
 .mastery-seg-consolidating { background: var(--accent-amber); }
 .mastery-seg-learning { background: var(--primary); }
-.mastery-seg-unlearned { background: rgba(255, 255, 255, 0.16); }
+.mastery-seg-unlearned { background: var(--mastery-unlearned); }
 
 .mastery-badge {
   display: inline-flex;
@@ -46,17 +46,17 @@
 
 .mastery-badge.state-learning {
   background: rgba(204, 120, 92, 0.16);
-  color: var(--primary-active);
+  color: var(--text-primary-accent);
 }
 
 .mastery-badge.state-consolidating {
   background: rgba(232, 165, 90, 0.22);
-  color: #8a5a14;
+  color: var(--text-amber);
 }
 
 .mastery-badge.state-mastered {
   background: rgba(93, 184, 114, 0.18);
-  color: #256f39;
+  color: var(--text-success);
 }
 
 .tier-pill {
@@ -75,13 +75,13 @@
 }
 
 .tier-pill.tier-deep {
-  background: rgba(24, 23, 21, 0.9);
-  color: var(--on-dark);
+  background: var(--tier-deep-bg);
+  color: var(--tier-deep-text);
 }
 
 .tier-pill.tier-video {
   background: rgba(93, 184, 166, 0.18);
-  color: #1f6b5d;
+  color: var(--text-teal);
 }
 
 .rec-grid {
@@ -330,6 +330,17 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  --ex-bg: var(--canvas);
+  --ex-stage: var(--surface-white);
+  --ex-card: var(--surface-card);
+  --ex-ink: var(--ink);
+  --ex-muted: var(--muted);
+  --ex-soft: var(--muted-soft);
+  --ex-line: var(--hairline);
+  --ex-primary: var(--primary);
+  --ex-primary-active: var(--primary-active);
+  --ex-on-primary: var(--on-primary);
+  --font-mono: var(--font-code);
 }
 
 /* 对话式「讲思路」变式界面 */
@@ -369,8 +380,9 @@
 
 .chat-bubble.role-user {
   align-self: flex-end;
-  background: var(--surface-dark);
-  color: var(--on-dark);
+  background: var(--chat-user-bg);
+  border: 1px solid var(--chat-user-border);
+  color: var(--chat-user-text);
 }
 
 .chat-bubble.verdict-pass {
@@ -456,12 +468,16 @@
   padding: 6px 12px;
   border-radius: var(--r-pill);
   border: 1px solid var(--primary);
-  background: rgba(204, 120, 92, 0.1);
-  color: var(--primary-active);
+  background: rgba(204, 120, 92, 0.12);
+  color: var(--text-primary-accent);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+:root[data-theme='dark'] .ask-ai-trigger {
+  background: rgba(217, 130, 101, 0.16);
 }
 
 .ask-ai-trigger:hover,
@@ -473,7 +489,7 @@
 .ask-ai-kbd {
   font-family: var(--font-code);
   font-size: 11px;
-  opacity: 0.75;
+  opacity: 0.82;
 }
 
 body.ask-ai-open main,
@@ -493,7 +509,7 @@ body.ask-ai-open .ex-wrap {
   z-index: 60;
   background: var(--canvas);
   border-left: 1px solid var(--hairline);
-  box-shadow: -8px 0 28px rgba(20, 20, 19, 0.08);
+  box-shadow: var(--panel-shadow);
   display: flex;
   flex-direction: column;
 }
@@ -550,6 +566,16 @@ body.ask-ai-open .ex-wrap {
   gap: 8px;
 }
 
+.ask-ai-context-bar .tag {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: rgba(204, 120, 92, 0.16);
+  color: var(--text-amber);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .ask-ai-fab {
   position: fixed;
   right: 20px;
@@ -557,19 +583,21 @@ body.ask-ai-open .ex-wrap {
   z-index: 50;
   padding: 10px 16px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--surface-dark);
-  background: var(--surface-dark);
-  color: var(--on-dark);
+  border: 1px solid var(--fab-border);
+  background: var(--fab-bg);
+  color: var(--fab-text);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(20, 20, 19, 0.18);
+  box-shadow: var(--fab-shadow);
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .ask-ai-fab:hover {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--fab-hover-bg);
+  border-color: var(--fab-hover-bg);
+  color: var(--fab-hover-text);
 }

@@ -2,7 +2,25 @@ import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAskAi } from '../askAiContext';
 import { useAuth } from '../auth';
+import { useTheme } from '../theme';
 import { AskAiSidebar } from './AskAiSidebar';
+
+export function ThemeToggleButton() {
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === 'dark';
+  return (
+    <button
+      type="button"
+      className="theme-toggle-btn"
+      onClick={toggleTheme}
+      aria-label={isDark ? '切换到浅色模式' : '切换到深色模式'}
+      title={isDark ? '切换到浅色模式' : '切换到深色模式'}
+    >
+      <span aria-hidden="true">{isDark ? '☀' : '☾'}</span>
+      <span>{isDark ? '浅色' : '深色'}</span>
+    </button>
+  );
+}
 
 export function Wordmark() {
   return (
@@ -51,11 +69,8 @@ export function AppLayout() {
             <NavLink to="/mistakes" end className="nav-link" onClick={close}>
               错题本
             </NavLink>
-            <NavLink to="/mistakes/new" className="nav-link" onClick={close}>
-              拍单题
-            </NavLink>
-            <NavLink to="/papers/new" className="nav-link" onClick={close}>
-              传整张试卷
+            <NavLink to="/capture" className="nav-link" onClick={close}>
+              拍照录题
             </NavLink>
             <NavLink to="/profile" className="nav-link" onClick={close}>
               个人资料
@@ -63,6 +78,7 @@ export function AppLayout() {
           </nav>
           <div className="spacer" />
           <div className="row nav-right">
+            <ThemeToggleButton />
             <button
               type="button"
               className={`ask-ai-trigger${isOpen ? ' active' : ''}`}

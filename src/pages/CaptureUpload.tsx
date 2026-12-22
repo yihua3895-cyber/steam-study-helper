@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, formatDate, PAPER_STATUS_LABEL, type PaperImport } from '../api';
+import { api, ERROR_CAUSES, formatDate, PAPER_STATUS_LABEL, type PaperImport } from '../api';
 import { compressImage } from '../imageCompress';
 
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_RAW_BYTES = 25 * 1024 * 1024;
 
-export function PaperNewPage() {
+export function CaptureUploadPage() {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
+  const [splitSubquestions, setSplitSubquestions] = useState(true);
+  const [errorCauses, setErrorCauses] = useState<string[]>([]);
+  const [errorNote, setErrorNote] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [over, setOver] = useState(false);
   const [err, setErr] = useState('');
@@ -27,8 +30,13 @@ export function PaperNewPage() {
     );
   }, []);
 
+  const toggleCause = (c: string) => {
+    if (busy) return;
+    setErrorCauses((list) => (list.includes(c) ? list.filter((x) => x !== c) : [...list, c]));
+  };
+
   const addFiles = (list: FileList | null) => {
-    if (!list) return;
+    if (busy || !list) return;
     setErr('');
     const next = [...files];
     for (const f of Array.from(list)) {
@@ -46,6 +54,7 @@ export function PaperNewPage() {
   };
 
   const move = (idx: number, delta: number) => {
+    if (busy) return;
     const target = idx + delta;
     if (target < 0 || target >= files.length) return;
     const copy = [...files];
@@ -57,13 +66,17 @@ export function PaperNewPage() {
     e.preventDefault();
     setErr('');
     if (files.length === 0) {
-      setErr('请至少上传 1 页试卷照片');
+      setErr('请至少拍摄或选择 1 张题目或试卷照片');
       return;
     }
     setBusy(true);
     try {
       const form = new FormData();
       if (title.trim()) form.append('title', title.trim());
+      form.append('split_subquestions', splitSubquestions ? '1' : '0');
+      if (errorCauses.length > 0) form.append('error_causes', JSON.stringify(errorCauses));
+      if (errorNote.trim()) form.append('error_note', errorNote.trim());
+
       for (const f of files) {
         const ready = await compressImage(f);
         if (ready.size > MAX_BYTES) {
@@ -85,10 +98,10 @@ export function PaperNewPage() {
     <div className="container page">
       <div className="page-head">
         <div>
-          <p className="caption-upper">传整张试卷</p>
-          <h1 className="display-lg">整卷拍照导入</h1>
+          <p className="caption-upper">拍照录题</p>
+          <h1 className="display-lg">拍单题 · 拍大题 · 传整张试卷</h1>
           <p className="muted">
-            一次上传整份试卷的多页照片，Agent 会自动摆正方向、切出所有试题并预勾疑似错题，勾选后批量导入错题本。
+            无论拍 1 道单题、1 道含 (1)(2)(3) 的多小问大题，还是多页整张试卷，直接上传照片即可自动摆正、切分题目与小问，确认勾选后导入错题本。
           </p>
         </div>
       </div>
@@ -97,36 +110,52 @@ export function PaperNewPage() {
         <div className="stack" style={{ gap: 24, maxWidth: 860 }}>
           <section className="card stack">
             <div className="field">
-              <label htmlFor="paper-title">试卷名称（可选）</label>
+              <label htmlFor="capture-title">来源 / 试卷名称（可选）</label>
               <input
-                id="paper-title"
+                id="capture-title"
                 className="input"
                 value={title}
+                disabled={busy}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="留空时 Agent 会尝试从卷头自动识别，例如：高一上期中数学卷"
+                placeholder="留空时 Agent 会尝试从图片自动识别，例如：高一上期中数学卷 / 作业第 12 页"
               />
             </div>
 
             <div
               className={`dropzone${over ? ' over' : ''}`}
-              onClick={() => fileInput.current?.click()}
-              onDragOver={(e) => (e.preventDefault(), setOver(true))}
+              role="button"
+              tabIndex={busy ? -1 : 0}
+              aria-disabled={busy}
+              onClick={() => !busy && fileInput.current?.click()}
+              onKeyDown={(e) => {
+                if (busy) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInput.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                if (busy) return;
+                e.preventDefault();
+                setOver(true);
+              }}
               onDragLeave={() => setOver(false)}
               onDrop={(e) => {
                 e.preventDefault();
                 setOver(false);
-                addFiles(e.dataTransfer.files);
+                if (!busy) addFiles(e.dataTransfer.files);
               }}
             >
-              <p className="title-sm">点击选择或把多页试卷照片拖到这里</p>
+              <p className="title-sm">点击拍照 / 选择照片，或把图片拖到这里</p>
               <p className="hint" style={{ margin: '6px 0 0' }}>
-                支持 JPG / PNG / WebP，页数不限；横拍也没关系，Agent 会自动摆正
+                支持 JPG / PNG / WebP，单张或多页不限；横拍或歪拍也没关系，Agent 会自动摆正
               </p>
               <input
                 ref={fileInput}
                 type="file"
                 accept={ALLOWED.join(',')}
                 multiple
+                disabled={busy}
                 hidden
                 onChange={(e) => {
                   addFiles(e.target.files);
@@ -138,7 +167,7 @@ export function PaperNewPage() {
             {files.length > 0 && (
               <>
                 <p className="caption" style={{ margin: 0 }}>
-                  已选 {files.length} 页（按从左到右顺序切分）
+                  已选 {files.length} 张照片{files.length > 1 ? '（按从左到右顺序切分）' : ''}
                 </p>
                 <div className="thumbs">
                   {files.map((f, i) => (
@@ -147,7 +176,8 @@ export function PaperNewPage() {
                       <span className="thumb-page-tag">第 {i + 1} 页</span>
                       <button
                         type="button"
-                        onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                        disabled={busy}
+                        onClick={() => !busy && setFiles(files.filter((_, j) => j !== i))}
                         aria-label="移除该页"
                       >
                         ×
@@ -156,7 +186,7 @@ export function PaperNewPage() {
                         <div className="thumb-order">
                           <button
                             type="button"
-                            disabled={i === 0}
+                            disabled={busy || i === 0}
                             onClick={() => move(i, -1)}
                             aria-label="前移一页"
                           >
@@ -164,7 +194,7 @@ export function PaperNewPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={i === files.length - 1}
+                            disabled={busy || i === files.length - 1}
                             onClick={() => move(i, 1)}
                             aria-label="后移一页"
                           >
@@ -177,7 +207,58 @@ export function PaperNewPage() {
                 </div>
               </>
             )}
+
+            <label className="capture-option-row">
+              <input
+                type="checkbox"
+                checked={splitSubquestions}
+                disabled={busy}
+                onChange={(e) => setSplitSubquestions(e.target.checked)}
+              />
+              <span className="stack" style={{ gap: 2 }}>
+                <strong className="body-sm" style={{ color: 'var(--ink)' }}>
+                  自动拆大题小问（推荐）
+                </strong>
+                <span className="caption">
+                  遇到包含 (1)(2)(3) 等多道小问的大题时，自动拆成独立小问卡片，支持只勾选做错的小问并自动补全公共题干（选择题选项不会拆）
+                </span>
+              </span>
+            </label>
           </section>
+
+          <details className="card-cream details-box">
+            <summary className="title-md">补充默认错因 / 卡点（可选）</summary>
+            <div className="stack" style={{ marginTop: 16 }}>
+              <p className="caption" style={{ margin: 0 }}>
+                这里填写的错因与卡点会自动带入本次勾选导入的错题，导入后仍可逐题单独修改。
+              </p>
+              <div className="row">
+                {ERROR_CAUSES.map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    disabled={busy}
+                    className={`chip${errorCauses.includes(c) ? ' on' : ''}`}
+                    onClick={() => toggleCause(c)}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <div className="field">
+                <label htmlFor="capture-error-note">卡在哪一步</label>
+                <textarea
+                  id="capture-error-note"
+                  className="textarea"
+                  style={{ fontFamily: 'var(--font-body)' }}
+                  value={errorNote}
+                  disabled={busy}
+                  onChange={(e) => setErrorNote(e.target.value)}
+                  placeholder="例如：没考虑分母为 0、漏讨论参数 a = 0 的退化情况"
+                />
+              </div>
+            </div>
+          </details>
 
           {err && <div className="form-error">{err}</div>}
 
@@ -186,7 +267,11 @@ export function PaperNewPage() {
               返回错题本
             </Link>
             <button className="btn btn-primary" disabled={busy || files.length === 0}>
-              {busy ? '正在上传并创建切题任务…' : `上传 ${files.length || ''} 页并开始切题`}
+              {busy
+                ? '正在上传并开始识别切分…'
+                : files.length > 1
+                  ? `上传 ${files.length} 页并识别切题`
+                  : '上传并识别切题'}
             </button>
           </div>
         </div>
@@ -194,14 +279,15 @@ export function PaperNewPage() {
 
       {recent.length > 0 && (
         <section className="stack" style={{ marginTop: 40, maxWidth: 860 }}>
-          <h2 className="title-lg">最近的试卷导入</h2>
+          <h2 className="title-lg">最近的拍照录题记录</h2>
           <div className="stack" style={{ gap: 10 }}>
             {recent.map((p) => (
               <Link key={p.id} to={`/papers/${p.id}`} className="card row paper-recent-row">
                 <div>
-                  <div className="title-sm">{p.title || `试卷导入 #${p.id}`}</div>
+                  <div className="title-sm">{p.title || `拍照录题 #${p.id}`}</div>
                   <div className="caption">
-                    {p.page_count} 页 · {formatDate(p.created_at)}
+                    {p.page_count} 页 · {p.split_subquestions === false ? '整题切分' : '已拆大题小问'} ·{' '}
+                    {formatDate(p.created_at)}
                   </div>
                 </div>
                 <span className="spacer" />

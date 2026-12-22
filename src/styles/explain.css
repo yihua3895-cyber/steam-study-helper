@@ -7,28 +7,28 @@
   --ex-panel: #f5f0e8;
   --ex-stage: #faf9f5;
   --ex-raised: #ebe4d8;
-  --ex-ink: #141413;
-  --ex-text: #3d3d3a;
-  --ex-strong: #252523;
-  --ex-muted: #6c6a64;
-  --ex-soft: #8e8b82;
-  --ex-line: #e6dfd8;
-  --ex-line-soft: #ebe6df;
-  --ex-primary: #cc785c;
-  --ex-primary-active: #a9583e;
+  --ex-ink: #2c2825;
+  --ex-text: #4b4640;
+  --ex-strong: #38332f;
+  --ex-muted: #706a62;
+  --ex-soft: #8f897f;
+  --ex-line: #e4dcd2;
+  --ex-line-soft: #ebe5dc;
+  --ex-primary: #b25335;
+  --ex-primary-active: #964227;
   --ex-on-primary: #ffffff;
-  --ex-accent-text: #a9583e;
-  --ex-chip-on-bg: #141413;
-  --ex-chip-on-fg: #faf9f5;
+  --ex-accent-text: #9c4428;
+  --ex-chip-on-bg: #b25335;
+  --ex-chip-on-fg: #ffffff;
 
   --v-ground: #faf9f5;
-  --v-main: #141413;
-  --v-muted: #6c6a64;
+  --v-main: #2c2825;
+  --v-muted: #706a62;
   --v-dim: #c9c2b6;
   --v-grid: #ebe6df;
-  --v-axis: #8e8b82;
+  --v-axis: #8f897f;
   --v-accent: #c06a4e;
-  --v-pill: rgba(20, 20, 19, 0.06);
+  --v-pill: rgba(44, 40, 37, 0.06);
   --v-fill: rgba(204, 120, 92, 0.26);
 
   /* 让讲解页内的全局组件（例如问问 AI 侧栏）继承同一套令牌。 */
@@ -57,34 +57,37 @@
 }
 
 .ex-shell .math-text {
-  color: var(--ex-strong);
+  color: inherit;
 }
 
 .ex-shell[data-theme='dark'] {
-  --ink: #faf9f5;
-  --body: #d9d5cc;
-  --body-strong: #f0ece4;
-  --muted: #a09d96;
-  --ex-bg: #181715;
-  --ex-band: #1f1e1b;
-  --ex-card: #252320;
-  --ex-panel: #1f1e1b;
+  --ink: #f5f1ea;
+  --body: #d4cdc2;
+  --body-strong: #eae4da;
+  --muted: #a69f95;
+  --ex-bg: #161513;
+  --ex-band: #1e1c1a;
+  --ex-card: #25221f;
+  --ex-panel: #1f1d1a;
   --ex-stage: #181715;
-  --ex-raised: #2a2824;
-  --ex-ink: #faf9f5;
-  --ex-text: #d9d5cc;
-  --ex-strong: #f0ece4;
-  --ex-muted: #a09d96;
-  --ex-soft: #8e8b82;
-  --ex-line: #34322e;
-  --ex-line-soft: #2b2926;
-  --ex-accent-text: #e0957a;
-  --ex-chip-on-bg: #faf9f5;
-  --ex-chip-on-fg: #141413;
+  --ex-raised: #2c2925;
+  --ex-ink: #f5f1ea;
+  --ex-text: #d4cdc2;
+  --ex-strong: #eae4da;
+  --ex-muted: #a69f95;
+  --ex-soft: #857e74;
+  --ex-line: #38342e;
+  --ex-line-soft: #2b2823;
+  --ex-primary: #e08d70;
+  --ex-primary-active: #eb9e84;
+  --ex-on-primary: #1a120e;
+  --ex-accent-text: #f0ae96;
+  --ex-chip-on-bg: #e08d70;
+  --ex-chip-on-fg: #1a120e;
 
   --v-ground: #181715;
-  --v-main: #faf9f5;
-  --v-muted: #a09d96;
+  --v-main: #f5f1ea;
+  --v-muted: #a9a298;
   --v-dim: #5c5953;
   --v-grid: #2b2926;
   --v-axis: #8e8b82;

@@ -297,8 +297,8 @@ export function LearningArchivePage() {
           <Link to="/practice" className="btn btn-secondary">
             全部讲思路变式
           </Link>
-          <Link to="/mistakes/new" className="btn btn-primary">
-            录入新错题
+          <Link to="/capture" className="btn btn-primary">
+            拍照录题
           </Link>
         </div>
       </div>
@@ -310,7 +310,7 @@ export function LearningArchivePage() {
             <p className="caption-upper" style={{ color: 'var(--on-dark-soft)', margin: 0 }}>
               沪教版·必修第一册 · {overview.total_kps} 个可检验小目标
             </p>
-            <span className="body-sm" style={{ color: 'var(--accent-amber)' }}>
+            <span className="body-sm" style={{ color: 'var(--text-amber)', fontWeight: 600 }}>
               已掌握 {overview.counts.mastered} / {overview.total_kps}
             </span>
           </div>
@@ -423,7 +423,7 @@ export function LearningArchivePage() {
               {tbResults.slice(0, 6).map((tb) => (
                 <article key={tb.id} className="textbook-card">
                   <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                    <span className="caption" style={{ color: '#1f6b5d', fontWeight: 600 }}>
+                    <span className="caption" style={{ color: 'var(--text-teal)', fontWeight: 600 }}>
                       {tb.section_code} {tb.section_name} · {TEXTBOOK_TYPE_LABEL[tb.entry_type]}
                     </span>
                     <span className="caption muted">{tb.page_ref}</span>
@@ -433,7 +433,7 @@ export function LearningArchivePage() {
                     <MathText text={tb.content} />
                   </div>
                   {tb.scope_guard && (
-                    <div className="caption" style={{ color: 'var(--primary-active)' }}>
+                    <div className="caption" style={{ color: 'var(--text-primary-accent)' }}>
                       范围约束：{tb.scope_guard}
                     </div>
                   )}
@@ -475,7 +475,7 @@ export function LearningArchivePage() {
             {visibleRecs.map((rec) => (
               <article key={rec.kp_id} className={`rec-card priority-${rec.priority_kind}`}>
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span className="caption-upper" style={{ color: 'var(--primary-active)', margin: 0 }}>
+                  <span className="caption-upper" style={{ color: 'var(--text-primary-accent)', margin: 0 }}>
                     {rec.badge}
                   </span>
                   <MasteryBadge state={rec.state} />
@@ -770,7 +770,7 @@ export function LearningArchivePage() {
                         <span>练习 {kp.attempt_count}</span>
                         <span>变式 {kp.variant_count}</span>
                         {kp.due_retest && (
-                          <span style={{ color: '#8a5a14', fontWeight: 600 }}>到期复测</span>
+                          <span style={{ color: 'var(--text-amber)', fontWeight: 600 }}>到期复测</span>
                         )}
                       </div>
                     </button>
@@ -815,7 +815,7 @@ export function LearningArchivePage() {
                     </button>
                   </div>
                   {kpDetail.mastery.due_retest && (
-                    <p className="body-sm" style={{ color: '#8a5a14', margin: 0 }}>
+                    <p className="body-sm" style={{ color: 'var(--text-amber)', margin: 0 }}>
                       距上次无引导独立通过已满 {kpDetail.mastery.hours_since_first} 小时，现在向 AI 讲清一道新变式即可升级「已掌握」！
                     </p>
                   )}

@@ -16,6 +16,7 @@ import {
 import { useAskAi } from '../askAiContext';
 import { ExplainVideoPlayer } from '../components/ExplainVideoPlayer';
 import { MathText } from '../components/MathText';
+import { useTheme } from '../theme';
 import { MasteryBadge } from './LearningArchive';
 import '../styles/archive.css';
 import '../styles/explain.css';
@@ -159,6 +160,7 @@ export function PracticeSessionPage() {
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
   const [showTextbook, setShowTextbook] = useState(false);
+  const { theme } = useTheme();
 
   const [outcome, setOutcome] = useState<PracticeChatResponse | null>(null);
   const [explainPage, setExplainPage] = useState<ExplainPageData | null>(null);
@@ -475,7 +477,7 @@ export function PracticeSessionPage() {
                 <div className="body-sm">
                   <MathText text={tb.content} />
                 </div>
-                {tb.scope_guard && <div className="caption" style={{ color: 'var(--primary-active)' }}>范围提醒：{tb.scope_guard}</div>}
+                {tb.scope_guard && <div className="caption" style={{ color: 'var(--text-primary-accent)' }}>范围提醒：{tb.scope_guard}</div>}
               </div>
             ))}
           </div>
@@ -504,7 +506,7 @@ export function PracticeSessionPage() {
               className={`chat-bubble role-${t.role}${t.verdict ? ` verdict-${t.verdict}` : ''}`}
             >
               {t.role === 'assistant' && t.verdict && (
-                <div className="caption" style={{ fontWeight: 600, marginBottom: 4, color: t.verdict === 'pass' ? '#256f39' : '#8a5a14' }}>
+                <div className="caption" style={{ fontWeight: 600, marginBottom: 4, color: t.verdict === 'pass' ? 'var(--text-success)' : 'var(--text-amber)' }}>
                   {VERDICT_LABEL[t.verdict]}
                 </div>
               )}
@@ -579,7 +581,7 @@ export function PracticeSessionPage() {
         ) : (
           <div className="idea-composer">
             <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-              <span className="body-sm" style={{ color: '#256f39', fontWeight: 500 }}>
+              <span className="body-sm" style={{ color: 'var(--text-success)', fontWeight: 500 }}>
                 本次思路检验已完成！不用再重复算一遍啦。
               </span>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => void resetDialog()}>
@@ -598,7 +600,7 @@ export function PracticeSessionPage() {
               {outcome.is_mock ? '离线模拟演示反馈（不计入正式学习档案）' : '学习档案更新反馈'}
             </span>
             {outcome.mastery && (
-              <span className="body-sm" style={{ color: 'var(--accent-amber)', fontWeight: 600 }}>
+              <span className="body-sm" style={{ color: 'var(--text-amber)', fontWeight: 600 }}>
                 {MASTERY_LABEL[outcome.mastery.from_state]} → {MASTERY_LABEL[outcome.mastery.to_state]}
               </span>
             )}
@@ -615,12 +617,12 @@ export function PracticeSessionPage() {
               style={{
                 padding: '10px 14px',
                 borderRadius: 'var(--r-md)',
-                background: 'rgba(255,255,255,0.07)',
+                background: 'var(--surface-dark-inset)',
                 color: 'var(--on-dark)',
               }}
               className="body-sm"
             >
-              <strong style={{ color: 'var(--accent-teal)' }}>完整参考收尾：</strong>
+              <strong style={{ color: 'var(--text-teal)' }}>完整参考收尾：</strong>
               <MathText text={outcome.reference_solution} />
             </div>
           )}
@@ -661,7 +663,7 @@ export function PracticeSessionPage() {
             )}
           </div>
           {videoNotice && (
-            <p className="body-sm" style={{ color: 'var(--accent-amber)', margin: 0 }}>
+            <p className="body-sm" style={{ color: 'var(--text-amber)', margin: 0 }}>
               {videoNotice}
             </p>
           )}
@@ -695,7 +697,7 @@ export function PracticeSessionPage() {
               steps={explainPage.steps}
               activeStep={activeVideoStep}
               onStepChange={setActiveVideoStep}
-              themeKey="light"
+              themeKey={theme}
             />
           )}
 

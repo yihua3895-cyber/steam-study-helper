@@ -178,8 +178,8 @@ export function ProfilePage() {
             <p className="muted body-sm">
               给错题标上知识点后，这里会显示你最常错的地方。
               <br />
-              <Link to="/mistakes/new" style={{ color: 'var(--accent-amber)' }}>
-                去上传错题
+              <Link to="/capture" style={{ color: 'var(--primary)' }}>
+                去拍照录题
               </Link>
             </p>
           )}

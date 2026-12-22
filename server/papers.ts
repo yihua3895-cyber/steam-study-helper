@@ -1,4 +1,4 @@
-import type { Env } from './lib';
+import { ERROR_CAUSES, type Env } from './lib';
 import { findOwnJob, jobView, type AiJob, type JobView } from './jobs';
 
 export type PaperStatus = 'uploaded' | 'segmenting' | 'awaiting_selection' | 'done' | 'failed';
@@ -9,6 +9,22 @@ export interface PaperImportRow {
   title: string;
   status: PaperStatus;
   page_count: number;
+  split_subquestions?: number;
+  default_error_causes?: string;
+  default_error_note?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaperImportView {
+  id: number;
+  user_id: number;
+  title: string;
+  status: PaperStatus;
+  page_count: number;
+  split_subquestions: boolean;
+  default_error_causes: string[];
+  default_error_note: string;
   created_at: string;
   updated_at: string;
 }
@@ -32,8 +48,12 @@ export interface PaperCandidateRow {
   page_id: number;
   user_id: number;
   label: string;
+  parent_label?: string;
+  sub_label?: string;
+  preview_stem?: string;
   bbox: string;
   crop_r2_key: string;
+  parent_crop_r2_key?: string | null;
   suspected_wrong: number;
   wrong_evidence: string;
   continues_next: number;
@@ -41,7 +61,7 @@ export interface PaperCandidateRow {
 }
 
 export interface PaperDetail {
-  paper: PaperImportRow;
+  paper: PaperImportView;
   pages: {
     id: number;
     page_no: number;
@@ -53,6 +73,10 @@ export interface PaperDetail {
     id: number;
     page_id: number;
     label: string;
+    parent_label: string;
+    sub_label: string;
+    preview_stem: string;
+    has_parent_image: boolean;
     bbox: number[];
     suspected_wrong: boolean;
     wrong_evidence: string;
@@ -71,6 +95,34 @@ function parseBbox(raw: string): number[] {
   }
 }
 
+export function parseErrorCausesJson(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return [
+      ...new Set(parsed.filter((c): c is string => (ERROR_CAUSES as readonly string[]).includes(c as string))),
+    ];
+  } catch {
+    return [];
+  }
+}
+
+export function paperView(row: PaperImportRow): PaperImportView {
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    title: row.title,
+    status: row.status,
+    page_count: row.page_count,
+    split_subquestions: row.split_subquestions === undefined ? true : Boolean(row.split_subquestions),
+    default_error_causes: parseErrorCausesJson(row.default_error_causes),
+    default_error_note: row.default_error_note ?? '',
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
 export async function findOwnPaper(env: Env, userId: number, paperId: number): Promise<PaperDetail | null> {
   if (!Number.isInteger(paperId) || paperId <= 0) return null;
   const paper = await env.DB.prepare('SELECT * FROM paper_imports WHERE id = ? AND user_id = ?')
@@ -85,7 +137,8 @@ export async function findOwnPaper(env: Env, userId: number, paperId: number): P
       .bind(paperId, userId)
       .all<{ id: number; page_no: number; rotation: number; width: number | null; height: number | null }>(),
     env.DB.prepare(
-      `SELECT id, page_id, label, bbox, suspected_wrong, wrong_evidence, continues_next, mistake_id
+      `SELECT id, page_id, label, parent_label, sub_label, preview_stem, parent_crop_r2_key,
+              bbox, suspected_wrong, wrong_evidence, continues_next, mistake_id
        FROM paper_candidates WHERE paper_id = ? AND user_id = ? ORDER BY page_id, id`,
     )
       .bind(paperId, userId)
@@ -101,12 +154,16 @@ export async function findOwnPaper(env: Env, userId: number, paperId: number): P
   ]);
 
   return {
-    paper,
+    paper: paperView(paper),
     pages: pagesRes.results,
     candidates: candidatesRes.results.map((c) => ({
       id: c.id,
       page_id: c.page_id,
       label: c.label,
+      parent_label: c.parent_label ?? '',
+      sub_label: c.sub_label ?? '',
+      preview_stem: c.preview_stem ?? '',
+      has_parent_image: Boolean(c.parent_crop_r2_key),
       bbox: parseBbox(c.bbox),
       suspected_wrong: Boolean(c.suspected_wrong),
       wrong_evidence: c.wrong_evidence,

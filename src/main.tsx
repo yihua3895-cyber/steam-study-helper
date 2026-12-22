@@ -9,13 +9,14 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { AuthProvider, useAuth } from './auth';
 import { AskAiProvider } from './askAiContext';
+import { ThemeProvider } from './theme';
 import { AppLayout } from './components/Layout';
 import { LoginPage } from './pages/Login';
+import { CaptureUploadPage } from './pages/CaptureUpload';
 import { MistakeListPage } from './pages/MistakeList';
 import { MistakeFormPage } from './pages/MistakeForm';
 import { MistakeDetailPage } from './pages/MistakeDetail';
 import { MistakeExplainPage } from './pages/MistakeExplain';
-import { PaperNewPage } from './pages/PaperNew';
 import { PaperSelectPage } from './pages/PaperSelect';
 import { ProfilePage } from './pages/Profile';
 import { LearningArchivePage } from './pages/LearningArchive';
@@ -43,11 +44,12 @@ function App() {
         <Route path="/archive" element={<LearningArchivePage />} />
         <Route path="/practice" element={<PracticeListPage />} />
         <Route path="/practice/:id" element={<PracticeSessionPage />} />
+        <Route path="/capture" element={<CaptureUploadPage />} />
         <Route path="/mistakes" element={<MistakeListPage />} />
-        <Route path="/mistakes/new" element={<MistakeFormPage />} />
+        <Route path="/mistakes/new" element={<Navigate to="/capture" replace />} />
         <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
         <Route path="/mistakes/:id/edit" element={<MistakeFormPage />} />
-        <Route path="/papers/new" element={<PaperNewPage />} />
+        <Route path="/papers/new" element={<Navigate to="/capture" replace />} />
         <Route path="/papers/:id" element={<PaperSelectPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>
@@ -66,12 +68,14 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <AskAiProvider>
-          <App />
-        </AskAiProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    <ThemeProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <AskAiProvider>
+            <App />
+          </AskAiProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   </StrictMode>,
 );

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
-import { Footer, Wordmark } from '../components/Layout';
+import { Footer, ThemeToggleButton, Wordmark } from '../components/Layout';
 
 export function LoginPage() {
   const { user, login, register } = useAuth();
@@ -37,6 +37,8 @@ export function LoginPage() {
       <header className="top-nav">
         <div className="container">
           <Wordmark />
+          <div className="spacer" />
+          <ThemeToggleButton />
         </div>
       </header>
       <main>

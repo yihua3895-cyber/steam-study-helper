@@ -433,6 +433,9 @@ export interface PaperImport {
   title: string;
   status: PaperStatus;
   page_count: number;
+  split_subquestions?: boolean;
+  default_error_causes?: string[];
+  default_error_note?: string;
   created_at: string;
   updated_at: string;
 }
@@ -449,6 +452,10 @@ export interface PaperCandidate {
   id: number;
   page_id: number;
   label: string;
+  parent_label: string;
+  sub_label: string;
+  preview_stem: string;
+  has_parent_image: boolean;
   bbox: number[];
   suspected_wrong: boolean;
   wrong_evidence: string;
@@ -747,7 +754,8 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 }
 
 export const imageUrl = (id: number) => `/api/images/${id}`;
-export const candidateImageUrl = (paperId: number, cid: number) => `/api/papers/${paperId}/candidates/${cid}/image`;
+export const candidateImageUrl = (paperId: number, cid: number, variant: 'sub' | 'parent' = 'sub') =>
+  `/api/papers/${paperId}/candidates/${cid}/image${variant === 'parent' ? '?variant=parent' : ''}`;
 
 export function formatDate(s: string) {
   // D1 的 datetime('now') 是 UTC，不带时区

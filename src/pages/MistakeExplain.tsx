@@ -6,6 +6,7 @@ import { AskAiSidebar } from '../components/AskAiSidebar';
 import { ExplainVideoPlayer } from '../components/ExplainVideoPlayer';
 import { MathText } from '../components/MathText';
 import { STAGE_LABEL } from '../components/PipelinePanel';
+import { useTheme } from '../theme';
 import { isActiveJob, useAiJob } from '../useAiJob';
 import '../styles/explain.css';
 
@@ -15,20 +16,12 @@ const TYPE_LABEL = {
   solve: '解答题',
 } as const;
 
-type Theme = 'light' | 'dark';
-
-function initialTheme(): Theme {
-  const saved = localStorage.getItem('steam_explain_theme');
-  if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
 export function MistakeExplainPage() {
   const { id } = useParams();
   const mistakeId = Number(id);
   const [mistake, setMistake] = useState<Mistake | null>(null);
   const [err, setErr] = useState('');
-  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const { theme, toggleTheme } = useTheme();
   const [stepIndex, setStepIndex] = useState(0);
   const [revealAll, setRevealAll] = useState(false);
   const { isOpen, toggle, setPageContext, askAbout } = useAskAi();
@@ -67,14 +60,6 @@ export function MistakeExplainPage() {
     };
   }, [pageData?.title]);
 
-  const toggleTheme = () => {
-    setTheme((prev) => {
-      const next: Theme = prev === 'light' ? 'dark' : 'light';
-      localStorage.setItem('steam_explain_theme', next);
-      return next;
-    });
-  };
-
   const isLastStep = pageData ? stepIndex >= pageData.steps.length - 1 : false;
 
   return (
@@ -96,7 +81,7 @@ export function MistakeExplainPage() {
               返回错题详情
             </Link>
             <button type="button" className="ex-btn ex-btn-secondary" onClick={toggleTheme} aria-label="切换浅色或深色模式">
-              {theme === 'light' ? '深色' : '浅色'}
+              {theme === 'light' ? '☾ 深色' : '☀ 浅色'}
             </button>
           </div>
         </div>
@@ -188,7 +173,7 @@ export function MistakeExplainPage() {
 
                   <div className="ex-panel">
                     {pageData.textbook_ref && (
-                      <div className="caption" style={{ color: '#1f6b5d', fontWeight: 600 }}>
+                      <div className="caption" style={{ color: 'var(--text-teal)', fontWeight: 600 }}>
                         教材依据：{pageData.textbook_ref}
                       </div>
                     )}

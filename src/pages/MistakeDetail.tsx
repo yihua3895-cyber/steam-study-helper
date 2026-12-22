@@ -258,7 +258,7 @@ export function MistakeDetailPage() {
               </div>
               {isMultiQuestion && (
                 <div className="banner-warn">
-                  照片里好像有多道题，建议改用 <Link to="/papers/new">传整张试卷</Link> 一次性切分。当前请确认下方只保留你想整理的那一道题。
+                  照片里好像有多道题，建议改用 <Link to="/capture">拍照录题</Link> 一次性切分并拆小问。当前请确认下方只保留你想整理的那一道题。
                 </div>
               )}
               {uncertain.length > 0 && (
@@ -433,17 +433,17 @@ export function MistakeDetailPage() {
                 <Block label="正确答案" text={m.correct_answer} />
                 <Block label="订正过程" text={m.correction} empty="还没有订正过程" />
                 {m.ai_meta?.solve?.verification_status === 'verified' && (
-                  <p className="caption" style={{ margin: 0, color: '#1f6b5d', fontWeight: 600 }}>
+                  <p className="caption" style={{ margin: 0, color: 'var(--text-teal)', fontWeight: 600 }}>
                     ✓ 已通过数学计算工具实测验算
                   </p>
                 )}
                 {m.ai_meta?.solve?.verification_status === 'unverified' && (
-                  <p className="caption" style={{ margin: 0, color: '#9a5b13', fontWeight: 600 }}>
+                  <p className="caption" style={{ margin: 0, color: 'var(--text-amber)', fontWeight: 600 }}>
                     未调用数学工具验算（模型自述，请人工复核）
                   </p>
                 )}
                 {m.ai_meta?.solve?.verification_status === 'needs_review' && (
-                  <p className="caption" style={{ margin: 0, color: '#b42318', fontWeight: 600 }}>
+                  <p className="caption" style={{ margin: 0, color: 'var(--text-error)', fontWeight: 600 }}>
                     部分数学工具验算未通过或异常，请人工复核
                   </p>
                 )}

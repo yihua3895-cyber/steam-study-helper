@@ -134,9 +134,12 @@ export function createHttpAgentClient({ appUrl, token, timeoutMs = 15_000 }) {
       }
     },
 
-    async uploadCandidate(jobId, { buffer, meta, claimToken }) {
+    async uploadCandidate(jobId, { buffer, parentBuffer, meta, claimToken }) {
       const form = new FormData();
       form.append('file', new Blob([buffer], { type: 'image/jpeg' }), 'crop.jpg');
+      if (parentBuffer) {
+        form.append('parent_file', new Blob([parentBuffer], { type: 'image/jpeg' }), 'parent.jpg');
+      }
       form.append('meta', JSON.stringify(meta));
       const res = await request(`/jobs/${jobId}/candidates`, {
         method: 'POST',

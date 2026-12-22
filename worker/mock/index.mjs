@@ -97,6 +97,9 @@ export async function mockSegment(ctx) {
   const pages = Array.isArray(job.pages) ? job.pages : [];
   if (pages.length === 0) throw new Error('该试卷批次没有可切分的页面');
 
+  const splitSubquestions =
+    job.paper?.split_subquestions === undefined ? true : Boolean(job.paper.split_subquestions);
+
   let totalCandidates = 0;
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
@@ -107,35 +110,84 @@ export async function mockSegment(ctx) {
     const { buffer } = await transport.getPaperPage(job.id, page.id);
     await sleep(200);
 
-    const mockItems = [
-      {
-        label: `第 ${page.page_no} 页 · 第 ${i * 3 + 1} 题`,
-        bbox: [40, 40, 320, 960],
-        suspected_wrong: true,
-        wrong_evidence: '本地模拟：检测到红叉批改痕迹',
-        continues_next: false,
-      },
-      {
-        label: `第 ${page.page_no} 页 · 第 ${i * 3 + 2} 题`,
-        bbox: [350, 40, 640, 960],
-        suspected_wrong: false,
-        wrong_evidence: '',
-        continues_next: false,
-      },
-      {
-        label: `第 ${page.page_no} 页 · 第 ${i * 3 + 3} 题`,
-        bbox: [670, 40, 960, 960],
-        suspected_wrong: true,
-        wrong_evidence: '本地模拟：检测到扣分标记',
-        continues_next: false,
-      },
-    ];
+    const mockItems = splitSubquestions
+      ? [
+          {
+            label: `第 ${i * 3 + 1} 题`,
+            parent_label: '',
+            sub_label: '',
+            preview_stem: '求集合 $A \\cap B$ 的取值范围',
+            bbox: [40, 40, 320, 960],
+            suspected_wrong: true,
+            wrong_evidence: '本地模拟：检测到红叉批改痕迹',
+            continues_next: false,
+            groupParent: false,
+          },
+          {
+            label: `第 ${i * 3 + 2} 题(1)`,
+            parent_label: `第 ${i * 3 + 2} 题`,
+            sub_label: '(1)',
+            preview_stem: '若不等式解集为 $(\\frac{1}{2}, 1)$，求实数 $a$ 的值',
+            bbox: [420, 40, 640, 960],
+            suspected_wrong: false,
+            wrong_evidence: '',
+            continues_next: false,
+            groupParent: true,
+            uploadParent: true,
+          },
+          {
+            label: `第 ${i * 3 + 2} 题(2)`,
+            parent_label: `第 ${i * 3 + 2} 题`,
+            sub_label: '(2)',
+            preview_stem: '若不等式在 $[0, 2]$ 恒成立，求 $a$ 的取值范围',
+            bbox: [660, 40, 940, 960],
+            suspected_wrong: true,
+            wrong_evidence: '本地模拟：第 (2) 小问检测到扣分标记',
+            continues_next: false,
+            groupParent: true,
+            uploadParent: false,
+          },
+        ]
+      : [
+          {
+            label: `第 ${i * 2 + 1} 题`,
+            parent_label: '',
+            sub_label: '',
+            preview_stem: '求集合 $A \\cap B$ 的取值范围',
+            bbox: [40, 40, 360, 960],
+            suspected_wrong: true,
+            wrong_evidence: '本地模拟：检测到红叉批改痕迹',
+            continues_next: false,
+            groupParent: false,
+          },
+          {
+            label: `第 ${i * 2 + 2} 题`,
+            parent_label: '',
+            sub_label: '',
+            preview_stem: '含参二次不等式综合解答题（含两小问）',
+            bbox: [390, 40, 940, 960],
+            suspected_wrong: true,
+            wrong_evidence: '本地模拟：检测到扣分标记',
+            continues_next: false,
+            groupParent: false,
+          },
+        ];
 
+    let sharedParentKey;
     for (const item of mockItems) {
-      await transport.uploadCandidate(job.id, {
+      const { groupParent, uploadParent, ...metaFields } = item;
+      const uploaded = await transport.uploadCandidate(job.id, {
         buffer,
-        meta: { page_id: page.id, ...item },
+        parentBuffer: groupParent && uploadParent ? buffer : undefined,
+        meta: {
+          page_id: page.id,
+          ...metaFields,
+          ...(groupParent && !uploadParent && sharedParentKey ? { parent_crop_r2_key: sharedParentKey } : {}),
+        },
       });
+      if (groupParent && uploadParent && uploaded?.candidate?.parent_crop_r2_key) {
+        sharedParentKey = uploaded.candidate.parent_crop_r2_key;
+      }
       totalCandidates++;
     }
 
@@ -149,7 +201,7 @@ export async function mockSegment(ctx) {
   return {
     result: JSON.stringify({ candidate_count: totalCandidates }),
     outputs: {
-      title: job.paper?.title || `模拟试卷导入 #${job.paper_id}`,
+      title: job.paper?.title || `模拟拍照录题 #${job.paper_id}`,
     },
   };
 }

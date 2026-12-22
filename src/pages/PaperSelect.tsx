@@ -8,12 +8,13 @@ import {
   type PaperCandidate,
   type PaperDetail,
 } from '../api';
+import { MathText } from '../components/MathText';
 import { computePollBackoffMs } from '../pollBackoff';
 
 function stageText(stage: string, status: string | undefined): string {
   if (status === 'pending') return '等待本地 worker 领取切题任务…';
   const m = /^segment_page_(\d+)$/.exec(stage);
-  if (m) return `正在分析并裁切第 ${m[1]} 页…`;
+  if (m) return `正在分析并切分第 ${m[1]} 页的题目与小问…`;
   return '正在摆正页面并切分试题…';
 }
 
@@ -24,6 +25,7 @@ export function PaperSelectPage() {
 
   const [detail, setDetail] = useState<PaperDetail | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [parentViewIds, setParentViewIds] = useState<Set<number>>(new Set());
   const [initializedSelection, setInitializedSelection] = useState(false);
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -50,6 +52,7 @@ export function PaperSelectPage() {
   useEffect(() => {
     setInitializedSelection(false);
     setSelected(new Set());
+    setParentViewIds(new Set());
     setPollErrors(0);
     void load();
   }, [load]);
@@ -66,14 +69,19 @@ export function PaperSelectPage() {
     };
   }, [detail, pollErrors, pollTick, load]);
 
-  // 切题完成首次加载时，自动预勾所有疑似错题（不限数量）
+  // 切题完成首次加载时，自动预勾疑似错题；若整批仅切出 1 题且未标错，则自动预勾方便单题一键导入
   useEffect(() => {
     if (!detail || initializedSelection) return;
     if (detail.paper.status === 'awaiting_selection' || detail.paper.status === 'done') {
-      const pre = new Set(
-        detail.candidates.filter((c) => c.suspected_wrong && !c.mistake_id).map((c) => c.id),
-      );
-      setSelected(pre);
+      const unimported = detail.candidates.filter((c) => !c.mistake_id);
+      const suspected = unimported.filter((c) => c.suspected_wrong);
+      const initial =
+        suspected.length > 0
+          ? suspected
+          : unimported.length === 1
+            ? unimported
+            : [];
+      setSelected(new Set(initial.map((c) => c.id)));
       setInitializedSelection(true);
     }
   }, [detail, initializedSelection]);
@@ -99,6 +107,15 @@ export function PaperSelectPage() {
 
   const toggle = (cid: number) => {
     setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(cid)) next.delete(cid);
+      else next.add(cid);
+      return next;
+    });
+  };
+
+  const toggleImageVariant = (cid: number) => {
+    setParentViewIds((prev) => {
       const next = new Set(prev);
       if (next.has(cid)) next.delete(cid);
       else next.add(cid);
@@ -138,6 +155,10 @@ export function PaperSelectPage() {
         setSubmitting(false);
         return;
       }
+      if (selected.size === 1 && res.mistake_ids.length === 1 && failedItems.length === 0 && (res.failed_count ?? 0) === 0) {
+        navigate(`/mistakes/${res.mistake_ids[0]}`);
+        return;
+      }
       navigate(`/mistakes?imported=${res.mistake_ids.length}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -145,13 +166,18 @@ export function PaperSelectPage() {
     }
   };
 
-  const handleRetry = async () => {
+  const handleRetry = async (nextSplit?: boolean) => {
     if (!detail) return;
     setRetrying(true);
     setErr('');
     try {
-      await api(`/papers/${detail.paper.id}/retry`, { method: 'POST' });
+      await api(`/papers/${detail.paper.id}/retry`, {
+        method: 'POST',
+        json: typeof nextSplit === 'boolean' ? { split_subquestions: nextSplit } : {},
+      });
+      setSelected(new Set());
       setInitializedSelection(false);
+      setParentViewIds(new Set());
       await load();
     } catch (e) {
       setErr((e as Error).message);
@@ -167,7 +193,7 @@ export function PaperSelectPage() {
           <div className="empty-state">
             <h2 className="display-sm">{err}</h2>
             <p>
-              <Link to="/papers/new">返回试卷导入</Link>
+              <Link to="/capture">返回拍照录题</Link>
             </p>
           </div>
         ) : (
@@ -180,16 +206,18 @@ export function PaperSelectPage() {
   const { paper, job, candidates } = detail;
   const isWorking = paper.status === 'uploaded' || paper.status === 'segmenting';
   const progress = job?.progress && job.progress > 0 ? job.progress : job?.status === 'pending' ? 5 : 15;
+  const isSplitOn = paper.split_subquestions !== false;
+  const hasAnyImported = candidates.some((c) => Boolean(c.mistake_id));
 
   return (
     <div className="container page">
       <div className="page-head">
         <div>
           <p className="caption">
-            <Link to="/papers/new">整卷导入</Link> / 批次 #{paper.id} · {paper.page_count} 页 ·{' '}
-            {formatDate(paper.created_at)}
+            <Link to="/capture">拍照录题</Link> / 批次 #{paper.id} · {paper.page_count} 页 ·{' '}
+            {isSplitOn ? '自动拆大题小问' : '按完整题目切分'} · {formatDate(paper.created_at)}
           </p>
-          <h1 className="display-lg">{paper.title || `试卷导入 #${paper.id}`}</h1>
+          <h1 className="display-lg">{paper.title || `拍照录题 #${paper.id}`}</h1>
         </div>
         <span className="badge badge-outline">{PAPER_STATUS_LABEL[paper.status]}</span>
       </div>
@@ -215,7 +243,7 @@ export function PaperSelectPage() {
       {isWorking && (
         <section className="card pipeline-panel stack" style={{ marginBottom: 24 }}>
           <div className="row">
-            <h2 className="title-md">Agent 正在切分整张试卷</h2>
+            <h2 className="title-md">Agent 正在识别并切分题目</h2>
             <span className="spacer" />
             <span className="caption">{progress}%</span>
           </div>
@@ -253,28 +281,48 @@ export function PaperSelectPage() {
               <button type="button" className="btn btn-secondary btn-sm" onClick={selectNone}>
                 全不选
               </button>
+              {!hasAnyImported && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={retrying || submitting}
+                  onClick={() => void handleRetry(!isSplitOn)}
+                  title="切换是否拆分大题中的多道小问，并重新识别切分"
+                >
+                  {retrying ? '重新切分中…' : isSplitOn ? '改按完整大题重切' : '改按小问拆开重切'}
+                </button>
+              )}
             </div>
             <span className="spacer" />
             <span className="body-sm muted">
-              共切出 {candidates.length} 题，已勾选 <strong>{selected.size}</strong> 道
+              共切出 {candidates.length} 项，已勾选 <strong>{selected.size}</strong> 项
             </span>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={submitting || selected.size === 0}
+              disabled={submitting || retrying || selected.size === 0}
               onClick={() => void handleImport()}
             >
-              {submitting ? '正在创建错题…' : `导入所选错题（${selected.size} 道）`}
+              {submitting
+                ? '正在创建错题…'
+                : selected.size === 1
+                  ? '导入该错题并查看'
+                  : `导入所选错题（${selected.size} 道）`}
             </button>
           </div>
 
           {candidates.length === 0 ? (
             <div className="empty-state">
               <h2 className="display-sm">没有切出候选题</h2>
-              <p className="muted">可以点击下方按钮重试切题，或改用「拍单题」上传。</p>
-              <button type="button" className="btn btn-secondary" disabled={retrying} onClick={() => void handleRetry()}>
-                重试切题
-              </button>
+              <p className="muted">可以点击下方按钮重试切题，或返回重新拍摄更清晰的照片。</p>
+              <div className="row" style={{ justifyContent: 'center' }}>
+                <button type="button" className="btn btn-primary" disabled={retrying} onClick={() => void handleRetry()}>
+                  重试切题
+                </button>
+                <Link to="/capture" className="btn btn-secondary">
+                  重新拍照上传
+                </Link>
+              </div>
             </div>
           ) : (
             <div className="stack" style={{ gap: 32 }}>
@@ -291,6 +339,8 @@ export function PaperSelectPage() {
                     {items.map((c) => {
                       const isImported = Boolean(c.mistake_id);
                       const isChecked = selected.has(c.id);
+                      const showingParent = parentViewIds.has(c.id);
+                      const isSubQuestion = Boolean(c.sub_label);
                       return (
                         <div
                           key={c.id}
@@ -300,6 +350,7 @@ export function PaperSelectPage() {
                           aria-checked={isImported || isChecked}
                           tabIndex={0}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (!isImported && (e.key === ' ' || e.key === 'Enter')) {
                               e.preventDefault();
                               toggle(c.id);
@@ -334,9 +385,40 @@ export function PaperSelectPage() {
                             {c.continues_next && <span className="badge badge-outline">跨页</span>}
                           </div>
 
+                          {isSubQuestion && (
+                            <div className="row" style={{ gap: 6 }}>
+                              <span className="candidate-parent-tag">
+                                {c.parent_label ? `大题 ${c.parent_label} · 小问 ${c.sub_label}` : `小问 ${c.sub_label}`}
+                              </span>
+                              <span className="caption">导入时自动补全公共题干</span>
+                            </div>
+                          )}
+
                           <div className="candidate-img">
-                            <img src={candidateImageUrl(paper.id, c.id)} alt={c.label} loading="lazy" />
+                            <img
+                              src={candidateImageUrl(paper.id, c.id, showingParent ? 'parent' : 'sub')}
+                              alt={c.label}
+                              loading="lazy"
+                            />
+                            {c.has_parent_image && (
+                              <button
+                                type="button"
+                                className="candidate-img-toggle"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleImageVariant(c.id);
+                                }}
+                              >
+                                {showingParent ? '看本小问' : '看完整大题'}
+                              </button>
+                            )}
                           </div>
+
+                          {c.preview_stem && (
+                            <div className="candidate-preview body-sm">
+                              <MathText text={c.preview_stem} />
+                            </div>
+                          )}
 
                           {c.wrong_evidence && (
                             <p className="caption" style={{ margin: 0 }}>

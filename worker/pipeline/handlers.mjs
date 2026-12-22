@@ -183,6 +183,9 @@ export async function handleSegment(baseCtx) {
   let totalCandidates = 0;
   let inferredTitle = '';
 
+  const splitSubquestions =
+    baseCtx.job.paper?.split_subquestions === undefined ? true : Boolean(baseCtx.job.paper.split_subquestions);
+
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     const progress = Math.max(5, Math.round(((i + 0.5) / pages.length) * 90));
@@ -192,7 +195,7 @@ export async function handleSegment(baseCtx) {
       { name: stageName, progress, retries: 1 },
       async (stageCtx) => {
         const { buffer } = await ctx.transport.getPaperPage(ctx.job.id, page.id);
-        return runSegmentPage(stageCtx, { rawBuffer: buffer, page });
+        return runSegmentPage(stageCtx, { rawBuffer: buffer, page, splitSubquestions });
       },
     );
     totalCandidates += res.count;
