@@ -1,6 +1,7 @@
 import { error, json, readJson, requireUser, str, type Handler } from '../../../../server/lib';
 import { createJob, jobView } from '../../../../server/jobs';
 import { findOwnMistake } from '../../../../server/mistakes';
+import { matchMistakeToAssignments } from '../../../../server/teacher';
 
 const idOf = (p: string | string[] | undefined) => Number(Array.isArray(p) ? p[0] : p);
 
@@ -54,8 +55,10 @@ export const onRequestPost: Handler = async ({ request, env, data, params }) => 
   const created = await createJob(env, user.id, id, 'solve', nextStemVersion);
   if (!created) return error('创建解题任务失败', 500);
 
+  const autoMatch = await matchMistakeToAssignments(env, user.id, stem, id);
   return json({
     item: await findOwnMistake(env, user.id, id),
     job: jobView(created.job),
+    assignment_match: autoMatch,
   });
 };

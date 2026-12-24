@@ -9,6 +9,7 @@ import {
 } from '../../../server/mistakes';
 import { ensureLearningOnMistake } from '../../../server/archive';
 import { bumpPendingL1AndMaybeConsolidate } from '../../../server/memory';
+import { matchMistakeToAssignments } from '../../../server/teacher';
 
 export const onRequestGet: Handler = async ({ request, env, data }) => {
   const user = requireUser(data);
@@ -91,5 +92,6 @@ export const onRequestPost: Handler = async ({ request, env, data }) => {
   await setKnowledgePoints(env, id, parsed.kp_ids);
   await ensureLearningOnMistake(env, user.id, id, parsed.kp_ids, parsed.source);
   await bumpPendingL1AndMaybeConsolidate(env, user.id);
-  return json({ item: await findOwnMistake(env, user.id, id) }, 201);
+  const autoMatch = parsed.stem ? await matchMistakeToAssignments(env, user.id, parsed.stem, id) : { matched: false };
+  return json({ item: await findOwnMistake(env, user.id, id), assignment_match: autoMatch }, 201);
 };

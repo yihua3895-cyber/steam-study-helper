@@ -33,12 +33,12 @@ export function Wordmark() {
 
 export function Footer() {
   return (
-    <footer className="footer">
+    <footer className="footer no-print">
       <div className="container">
         <Wordmark />
         <div className="stack" style={{ gap: 4 }}>
-          <span>学习档案 · 错题本 · 个性化变式练习</span>
-          <span style={{ color: 'var(--muted-soft)' }}>原卷与错题图片默认仅自己可见</span>
+          <span>师生协同 AI 教学闭环 · 作业透明诊断 · 沪教版精准出卷</span>
+          <span style={{ color: 'var(--muted-soft)' }}>原卷与错题图片默认私有保护</span>
         </div>
       </div>
     </footer>
@@ -51,43 +51,75 @@ export function AppLayout() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const isTeacher = user?.role === 'teacher';
+  const unread = user?.unread_messages ?? 0;
 
   return (
     <>
-      <header className={`top-nav${open ? ' open' : ''}`}>
+      <header className={`top-nav no-print${open ? ' open' : ''}`}>
         <div className="container">
-          <NavLink to="/mistakes" onClick={close}>
+          <NavLink to={isTeacher ? '/teacher' : '/assignments'} onClick={close}>
             <Wordmark />
           </NavLink>
           <button className="btn btn-secondary btn-sm nav-toggle" onClick={() => setOpen(!open)} aria-label="菜单">
             {open ? '关闭' : '菜单'}
           </button>
-          <nav className="nav-links">
-            <NavLink to="/archive" className="nav-link" onClick={close}>
-              学习档案
-            </NavLink>
-            <NavLink to="/mistakes" end className="nav-link" onClick={close}>
-              错题本
-            </NavLink>
-            <NavLink to="/capture" className="nav-link" onClick={close}>
-              拍照录题
-            </NavLink>
-            <NavLink to="/profile" className="nav-link" onClick={close}>
-              个人资料
-            </NavLink>
-          </nav>
+          {isTeacher ? (
+            <nav className="nav-links">
+              <NavLink to="/teacher" end className="nav-link" onClick={close}>
+                教学看板
+              </NavLink>
+              <NavLink to="/teacher/assignments/new" className="nav-link" onClick={close}>
+                发布作业
+              </NavLink>
+              <NavLink to="/teacher/messages" className="nav-link" onClick={close}>
+                学生留言
+                {unread > 0 && <span className="nav-badge">{unread}</span>}
+              </NavLink>
+              <NavLink to="/teacher/exams" className="nav-link" onClick={close}>
+                一键出卷
+              </NavLink>
+              <NavLink to="/teacher/classes" className="nav-link" onClick={close}>
+                班级管理
+              </NavLink>
+            </nav>
+          ) : (
+            <nav className="nav-links">
+              <NavLink to="/assignments" className="nav-link" onClick={close}>
+                班级作业
+                {unread > 0 && <span className="nav-badge">{unread}</span>}
+              </NavLink>
+              <NavLink to="/archive" className="nav-link" onClick={close}>
+                学习档案
+              </NavLink>
+              <NavLink to="/mistakes" end className="nav-link" onClick={close}>
+                错题本
+              </NavLink>
+              <NavLink to="/capture" className="nav-link" onClick={close}>
+                拍照录题
+              </NavLink>
+              <NavLink to="/profile" className="nav-link" onClick={close}>
+                个人资料
+              </NavLink>
+            </nav>
+          )}
           <div className="spacer" />
           <div className="row nav-right">
             <ThemeToggleButton />
-            <button
-              type="button"
-              className={`ask-ai-trigger${isOpen ? ' active' : ''}`}
-              onClick={toggle}
-              title="打开/收起问问 AI 侧边提问框 (Ctrl+K)"
-            >
-              <span>✦ 问问 AI</span>
-            </button>
-            <span className="nav-user">{user?.nickname}</span>
+            {!isTeacher && (
+              <button
+                type="button"
+                className={`ask-ai-trigger${isOpen ? ' active' : ''}`}
+                onClick={toggle}
+                title="打开/收起问问 AI 侧边提问框 (Ctrl+K)"
+              >
+                <span>✦ 问问 AI</span>
+              </button>
+            )}
+            <span className="nav-user">
+              {isTeacher ? '教师 · ' : ''}
+              {user?.nickname}
+            </span>
             <button
               className="btn btn-text"
               onClick={async () => {
@@ -104,7 +136,7 @@ export function AppLayout() {
         <Outlet />
       </main>
       <Footer />
-      <AskAiSidebar />
+      {!isTeacher && <AskAiSidebar />}
     </>
   );
 }
