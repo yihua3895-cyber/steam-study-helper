@@ -7,6 +7,7 @@ import '@fontsource/noto-serif-sc/400.css';
 import 'katex/dist/katex.min.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/teacher.css';
 import { AuthProvider, useAuth } from './auth';
 import { AskAiProvider } from './askAiContext';
 import { ThemeProvider } from './theme';
@@ -21,6 +22,12 @@ import { PaperSelectPage } from './pages/PaperSelect';
 import { ProfilePage } from './pages/Profile';
 import { LearningArchivePage } from './pages/LearningArchive';
 import { PracticeListPage, PracticeSessionPage } from './pages/PracticeSession';
+import { StudentAssignmentDetailPage, StudentAssignmentListPage } from './pages/StudentAssignments';
+import { TeacherClassesPage, TeacherDashboardPage } from './pages/TeacherDashboard';
+import { TeacherAssignmentNewPage } from './pages/TeacherAssignmentNew';
+import { TeacherAssignmentStatsPage } from './pages/TeacherAssignmentStats';
+import { TeacherMessagesPage } from './pages/TeacherMessages';
+import { TeacherExamDetailPage, TeacherExamsPage } from './pages/TeacherExams';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -28,6 +35,21 @@ function RequireAuth({ children }: { children: ReactNode }) {
   if (loading) return <div className="loading">加载中…</div>;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return children;
+}
+
+function RequireTeacher({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="loading">加载中…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== 'teacher') return <Navigate to="/assignments" replace />;
+  return children;
+}
+
+function RoleHomeRedirect() {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="loading">加载中…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={user.role === 'teacher' ? '/teacher' : '/assignments'} replace />;
 }
 
 function App() {
@@ -41,6 +63,9 @@ function App() {
           </RequireAuth>
         }
       >
+        {/* 学生端路由 */}
+        <Route path="/assignments" element={<StudentAssignmentListPage />} />
+        <Route path="/assignments/:id" element={<StudentAssignmentDetailPage />} />
         <Route path="/archive" element={<LearningArchivePage />} />
         <Route path="/practice" element={<PracticeListPage />} />
         <Route path="/practice/:id" element={<PracticeSessionPage />} />
@@ -52,6 +77,64 @@ function App() {
         <Route path="/papers/new" element={<Navigate to="/capture" replace />} />
         <Route path="/papers/:id" element={<PaperSelectPage />} />
         <Route path="/profile" element={<ProfilePage />} />
+
+        {/* 教师端路由 */}
+        <Route
+          path="/teacher"
+          element={
+            <RequireTeacher>
+              <TeacherDashboardPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/classes"
+          element={
+            <RequireTeacher>
+              <TeacherClassesPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/assignments/new"
+          element={
+            <RequireTeacher>
+              <TeacherAssignmentNewPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/assignments/:id"
+          element={
+            <RequireTeacher>
+              <TeacherAssignmentStatsPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/messages"
+          element={
+            <RequireTeacher>
+              <TeacherMessagesPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/exams"
+          element={
+            <RequireTeacher>
+              <TeacherExamsPage />
+            </RequireTeacher>
+          }
+        />
+        <Route
+          path="/teacher/exams/:id"
+          element={
+            <RequireTeacher>
+              <TeacherExamDetailPage />
+            </RequireTeacher>
+          }
+        />
       </Route>
       <Route
         path="/mistakes/:id/explain"
@@ -61,7 +144,7 @@ function App() {
           </RequireAuth>
         }
       />
-      <Route path="*" element={<Navigate to="/mistakes" replace />} />
+      <Route path="*" element={<RoleHomeRedirect />} />
     </Routes>
   );
 }

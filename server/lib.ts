@@ -13,9 +13,12 @@ export interface Env {
   GEMINI_MODEL?: string;
 }
 
+export type UserRole = 'student' | 'teacher';
+
 export interface User {
   id: number;
   username: string;
+  role?: UserRole;
 }
 
 export interface Data extends Record<string, unknown> {
@@ -112,7 +115,7 @@ export async function userFromSession(env: Env, request: Request): Promise<User 
   const token = readSessionToken(request);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(await sha256(token), new Date().toISOString())
@@ -123,6 +126,18 @@ export async function userFromSession(env: Env, request: Request): Promise<User 
 export function requireUser(data: Data): User {
   if (!data.user) throw new Error('unauthenticated');
   return data.user;
+}
+
+export async function requireTeacher(env: Env, data: Data): Promise<User | null> {
+  const user = requireUser(data);
+  if (user.role === 'teacher') return user;
+  if (user.role === 'student') return null;
+  const row = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(user.id).first<{ role: UserRole }>();
+  if (row?.role === 'teacher') {
+    user.role = 'teacher';
+    return user;
+  }
+  return null;
 }
 
 export const STATUSES = ['todo', 'corrected', 'review'] as const;

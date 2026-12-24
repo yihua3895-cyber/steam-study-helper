@@ -179,7 +179,8 @@ export function applyMigrations(db, { from = 1, to = Infinity } = {}) {
 
 export function applySeed(db) {
   const sql = fs.readFileSync(SEED_PATH, 'utf8');
-  db.sqlite.exec(sql);
+  const hasPortal = db.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='classes'").get();
+  db.sqlite.exec(hasPortal ? sql : sql.split('-- migration:0011')[0]);
 }
 
 export function createTestEnv({ upToMigration = Infinity, withSeed = true, envOverrides = {} } = {}) {

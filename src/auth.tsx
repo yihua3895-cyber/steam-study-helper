@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, setUnauthorizedHandler, type User } from './api';
+import { api, setUnauthorizedHandler, type User, type UserRole } from './api';
 
 interface AuthState {
   user: User | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
-  register: (username: string, password: string, nickname: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<User | null>;
+  register: (username: string, password: string, nickname: string, role?: UserRole) => Promise<User | null>;
   logout: () => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<User | null>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -16,12 +16,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<User | null> => {
     try {
       const { user } = await api<{ user: User }>('/auth/me');
       setUser(user);
+      return user;
     } catch {
       setUser(null);
+      return null;
     }
   }, []);
 
@@ -31,13 +33,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [refresh]);
 
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const sync = async () => {
+      if (document.hidden) return;
+      try {
+        const { user: current } = await api<{ user: User }>('/auth/me');
+        if (!cancelled && current.unread_messages !== user.unread_messages) setUser(current);
+      } catch {
+        // 保留当前会话，网络恢复后重试。
+      }
+    };
+    const timer = window.setInterval(sync, 60000);
+    window.addEventListener('focus', sync);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, [user]);
+
   const login = async (username: string, password: string) => {
     await api('/auth/login', { method: 'POST', json: { username, password } });
-    await refresh();
+    return await refresh();
   };
-  const register = async (username: string, password: string, nickname: string) => {
-    await api('/auth/register', { method: 'POST', json: { username, password, nickname } });
-    await refresh();
+  const register = async (username: string, password: string, nickname: string, role: UserRole = 'student') => {
+    await api('/auth/register', { method: 'POST', json: { username, password, nickname, role } });
+    return await refresh();
   };
   const logout = async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);

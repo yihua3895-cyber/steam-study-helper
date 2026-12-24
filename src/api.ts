@@ -19,10 +19,153 @@ export const PIPELINE_STATE_LABEL: Record<PipelineState, string> = {
 
 export const ERROR_CAUSES = ['概念不清', '审题错误', '方法不会', '计算错误', '粗心'] as const;
 
+export type UserRole = 'student' | 'teacher';
+
 export interface User {
   id: number;
   username: string;
   nickname: string;
+  role: UserRole;
+  unread_messages?: number;
+}
+
+export type HelpActionType = 'hint' | 'guided_chat' | 'full_solution' | 'mistake_saved';
+export type HelpChannel = 'direct' | 'auto_match';
+export type SourceFormat = 'manual' | 'image' | 'docx' | 'pdf' | 'text' | 'exam';
+export type Difficulty = 'basic' | 'medium' | 'hard';
+
+export const HELP_ACTION_LABEL: Record<HelpActionType, string> = {
+  hint: '看提示',
+  guided_chat: 'AI 追问思路',
+  full_solution: '看完整解析',
+  mistake_saved: '收入错题本',
+};
+
+export const SOURCE_FORMAT_LABEL: Record<SourceFormat, string> = {
+  manual: '手动/题库',
+  image: '拍照切题',
+  docx: 'Word 导入',
+  pdf: 'PDF 导入',
+  text: '文本/MD 导入',
+  exam: '补漏卷发布',
+};
+
+export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  basic: '基础',
+  medium: '中等',
+  hard: '进阶',
+};
+
+export interface Classroom {
+  id: number;
+  teacher_id?: number;
+  teacher_name?: string;
+  name: string;
+  grade: string;
+  subject: string;
+  invite_code: string;
+  student_count?: number;
+  assignment_count?: number;
+  open_messages?: number;
+  joined_at?: string;
+  created_at?: string;
+}
+
+export interface AssignmentSummary {
+  id: number;
+  class_id: number;
+  class_name: string;
+  teacher_name?: string;
+  title: string;
+  description: string;
+  ai_mode: 'guided' | 'open';
+  allow_full_solution: number;
+  source_format: SourceFormat;
+  source_filename: string;
+  status: 'draft' | 'published' | 'closed';
+  due_at: string | null;
+  created_at: string;
+  question_count: number;
+  class_student_count?: number;
+  helped_students?: number;
+  help_events?: number;
+  open_messages?: number;
+  my_helped_questions?: number;
+  unread_replies?: number;
+}
+
+export interface AssignmentDraftQuestion {
+  seq_no: number;
+  label: string;
+  stem: string;
+  answer: string;
+  solution: string;
+  hint: string;
+  kp_id: number | null;
+  difficulty: Difficulty;
+  intent_note: string;
+  crop_r2_key?: string | null;
+  source_variant_id?: number | null;
+}
+
+export interface TeacherMessageItem {
+  id: number;
+  assignment_id: number;
+  assignment_title?: string;
+  class_name?: string;
+  question_id: number;
+  question_label?: string;
+  question_stem?: string;
+  question_answer?: string;
+  question_solution?: string;
+  section_code?: string | null;
+  section_name?: string | null;
+  kp_name?: string | null;
+  student_id: number;
+  student_name?: string;
+  display_student?: string;
+  help_log_id: number | null;
+  student_note: string;
+  is_anonymous: number;
+  status: 'open' | 'replied' | 'class_review';
+  teacher_reply: string;
+  replied_at: string | null;
+  student_read_at: string | null;
+  created_at: string;
+  ai_chat_history?: { role: string; content: string; created_at: string }[];
+}
+
+export interface GeneratedExamQuestion {
+  seq_no: number;
+  kp_id: number | null;
+  kp_label: string;
+  difficulty: Difficulty;
+  intent_note: string;
+  stem: string;
+  answer: string;
+  solution: string;
+}
+
+export interface GeneratedExam {
+  id: number;
+  teacher_id: number;
+  class_id: number | null;
+  class_name?: string | null;
+  source_assignment_id: number | null;
+  source_assignment_title?: string | null;
+  title: string;
+  subtitle: string;
+  question_count?: number;
+  config?: {
+    question_count?: number;
+    difficulty?: string;
+    include_original?: boolean;
+    focus_kp_ids?: number[];
+  };
+  questions?: GeneratedExamQuestion[];
+  published_assignment_id?: number | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface KnowledgePoint {
